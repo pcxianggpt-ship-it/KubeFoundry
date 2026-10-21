@@ -47,6 +47,7 @@ describe('AppShell', () => {
     expect(wrapper.text()).toContain('KubeFoundry');
     expect(wrapper.text()).toContain('集群配置');
     expect(wrapper.text()).toContain('集群安装');
+    expect(wrapper.text()).toContain('集群恢复及重置');
     expect(wrapper.text()).toContain('工作区内容');
 
     const menuButton = wrapper.get('button[aria-label="打开导航菜单"]');
@@ -144,6 +145,34 @@ describe('AppShell', () => {
     await router.push('/cluster-config/42/nodes');
     expect(wrapper.get('.primary-navigation .is-section-active').text()).toBe('集群配置');
     expect(wrapper.get('.app-section-context').text()).toBe('服务器节点');
+    wrapper.unmount();
+  });
+
+  it.each(['apple', 'classic'])('%s 版维护任务高亮恢复导航且返回独立集群列表', async theme => {
+    setTheme(theme);
+    const router = createAppRouter(createMemoryHistory());
+    await router.push('/cluster-recovery/42/jobs/81');
+    const wrapper = mount(AppShell, { slots: { default: '<p>维护进度</p>' }, global: { plugins: [router] } });
+    expect(wrapper.get('.is-section-active').text()).toContain('集群恢复及重置');
+    const active = wrapper.get('.is-section-active');
+    expect(active.attributes('href')).toBe('/cluster-recovery');
+    wrapper.unmount();
+  });
+
+  it.each(['apple', 'classic'])('%s 版组件管理页保留安装导航并显示正确上下文', async theme => {
+    setTheme(theme);
+    const router = createAppRouter(createMemoryHistory());
+    await router.push('/cluster-install/42/components');
+    const wrapper = mount(AppShell, { slots: { default: '<p>组件操作</p>' }, global: { plugins: [router] } });
+    expect(wrapper.get('.primary-navigation .is-section-active').text()).toContain('集群安装');
+    expect(wrapper.get('.primary-navigation .is-section-active').attributes('href')).toBe('/cluster-install');
+    if (theme === 'apple') {
+      expect(wrapper.get('.app-section-title').text()).toBe('集群安装');
+      expect(wrapper.get('.app-section-context').text()).toBe('组件管理');
+    }
+    await router.push('/cluster-install/42/jobs/81');
+    expect(wrapper.get('.primary-navigation .is-section-active').text()).toContain('集群安装');
+    if (theme === 'apple') expect(wrapper.get('.app-section-context').text()).toBe('任务进度');
     wrapper.unmount();
   });
 

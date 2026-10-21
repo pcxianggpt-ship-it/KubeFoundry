@@ -8,7 +8,7 @@ unset KF_DEPLOY_BASH_REEXEC
 
 #===============================================================================
 # 脚本名称：deploy.sh
-# 功能：部署 KubeFoundry v0.3.2 Java Web 服务
+# 功能：部署 KubeFoundry v0.3.3 Java Web 服务
 # 作者：KubeFoundry Team
 # 版本：2.0.0
 #===============================================================================
@@ -32,10 +32,10 @@ log_error() { printf '[ERROR] %s\n' "$*" | tee -a "${LOG_DIR}/deploy.log" >&2; }
 
 show_usage() {
     cat <<'EOF'
-KubeFoundry v0.3.2 Java Web 一键部署脚本
+KubeFoundry v0.3.3 Java Web 一键部署脚本
 
 用法:
-  sudo bash deploy.sh [--port PORT] kubefoundry-web-v0.3.2-<架构>.tar.gz
+  sudo bash deploy.sh [--port PORT] kubefoundry-web-v0.3.3-<架构>.tar.gz
   sudo bash deploy.sh --status|--restart|--stop|--uninstall
 
 选项:
@@ -48,7 +48,7 @@ EOF
 }
 
 cleanup() {
-    [ -n "${TEMP_DIR}" ] && [ -d "${TEMP_DIR}" ] && rm -rf "${TEMP_DIR}"
+    [ -n "${TEMP_DIR}" ] && [ -d "${TEMP_DIR}" ] && rm -rf -- "${TEMP_DIR}"
     return 0
 }
 trap cleanup EXIT
@@ -126,13 +126,18 @@ validate_extracted_links() {
 }
 
 extract_and_validate_package() {
-    TEMP_DIR="$(mktemp -d)"
-    tar -xzf "${PACKAGE_FILE}" -C "${TEMP_DIR}"
+    tar -xzf "${PACKAGE_FILE}" -C "${TEMP_DIR}" || return 1
     local release_dir package_arch host_arch
     release_dir="$(find "${TEMP_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
     [ -n "${release_dir}" ] || { log_error "发布包中未找到发布目录"; return 1; }
     validate_extracted_links "${release_dir}" || return 1
-    for path in runtime/bin/java runtime/.architecture app/kubefoundry.jar web/index.html tools/helm-amd tools/helm-arm scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh templates/minio/kustomization.yaml templates/minio/tenant.yaml templates/minio/tenant.env.example deploy.sh VERSION ARCHITECTURE; do
+    for path in runtime/bin/java runtime/.architecture app/kubefoundry.jar web/index.html \
+        tools/helm-amd tools/helm-arm tools/yq_linux_amd64 tools/yq_linux_arm64 \
+        tools/etcdutl-amd64 tools/etcdutl-arm64 tools/etcd-LICENSE scripts/run-step.sh scripts/lib/logger.sh \
+        scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh \
+        scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh \
+        templates/minio/kustomization.yaml templates/minio/tenant.yaml templates/minio/tenant.env.example \
+        deploy.sh VERSION ARCHITECTURE; do
         [ -e "${release_dir}/${path}" ] || { log_error "发布包缺少: ${path}"; return 1; }
     done
     package_arch="$(normalize_arch "$(cat "${release_dir}/ARCHITECTURE")")" || { log_error "发布包架构无效"; return 1; }
@@ -175,7 +180,7 @@ write_service_file() {
     [ "${TEST_MODE}" = "1" ] && service_file="${LOG_DIR}/${SERVICE_NAME}.service.test"
     cat > "${service_file}" <<EOF
 [Unit]
-Description=KubeFoundry v0.3.2 Web Wizard
+Description=KubeFoundry v0.3.3 Web Wizard
 After=network-online.target
 Wants=network-online.target
 
@@ -223,6 +228,8 @@ main() {
     if [ "${ACTION}" != "deploy" ]; then run_service_action; return; fi
     check_environment
     validate_archive_entries
+    # 父进程持有解压目录，确保命令替换内部失败时 EXIT 清理仍能找到它。
+    TEMP_DIR="$(mktemp -d -t kubefoundry-deploy.XXXXXXXXXX)"
     local release_dir
     release_dir="$(extract_and_validate_package)"
     log_info "部署目录: ${DEPLOY_ROOT}"
@@ -230,7 +237,7 @@ main() {
     install_release "${release_dir}"
     write_service_file
     start_service
-    systemctl disable firewalld --now
+    [ "${TEST_MODE}" = "1" ] || systemctl disable firewalld --now
 }
 
 main "$@"

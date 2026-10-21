@@ -4,6 +4,8 @@ import io.kubefoundry.cluster.Cluster;
 import io.kubefoundry.cluster.Node;
 import io.kubefoundry.cluster.RedisPasswordService;
 import io.kubefoundry.job.JobService;
+import io.kubefoundry.job.JobLogService;
+import io.kubefoundry.job.StreamingJobLog;
 import io.kubefoundry.ssh.SshCommandResult;
 import io.kubefoundry.ssh.SshService;
 import io.kubefoundry.ssh.SshSession;
@@ -43,8 +45,16 @@ public class RemoteStepRunner {
     private final ClusterHealthRetryPolicy clusterHealthRetryPolicy;
     private final NfsTargetResolver nfsTargets;
     private final RedisPasswordService redisPasswords;
+    private JobLogService jobLogs;
 
     @Autowired
+    public RemoteStepRunner(SshService ssh, RemoteSessionProvider sessions, RuntimeEnvRenderer runtimeRenderer,
+            @Value("${kubefoundry.data-dir:data}") String dataDirectory, NfsTargetResolver nfsTargets,
+            RedisPasswordService redisPasswords, JobLogService jobLogs) {
+        this(ssh, sessions, runtimeRenderer, dataDirectory, nfsTargets, redisPasswords);
+        this.jobLogs = jobLogs;
+    }
+
     public RemoteStepRunner(
             SshService ssh,
             RemoteSessionProvider sessions,
@@ -133,10 +143,12 @@ public class RemoteStepRunner {
         java.util.concurrent.atomic.AtomicReference<String> activeVerificationPhase =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Path sensitiveInput = null;
+        java.util.concurrent.atomic.AtomicReference<StreamingJobLog> live = new java.util.concurrent.atomic.AtomicReference<>();
         try {
             if ("cluster_health".equals(step.builtin())) {
                 return runClusterHealth(jobId, cluster, normalizedNodes, node, step.key());
             }
+            live.set(openLog(jobId, step.key(), node, logPath));
             Files.createDirectories(logPath.getParent());
             Path workDirectory = dataDirectory.resolve("jobs").resolve(Long.toString(jobId))
                     .resolve("work").resolve(step.key()).resolve(node.getHostname());
@@ -149,6 +161,9 @@ public class RemoteStepRunner {
             Path managedConfigLibrary = workDirectory.resolve("managed_config.sh");
             if ("43-install-redis-sentinel".equals(step.key()) && redisPasswords != null) {
                 sensitiveInput = redisPasswords.createPasswordFile(cluster.getId());
+                String secret = Files.readString(sensitiveInput, StandardCharsets.UTF_8).stripTrailing();
+                live.get().protect(secret);
+                live.get().protect(java.util.Base64.getEncoder().encodeToString(secret.getBytes(StandardCharsets.UTF_8)));
             }
             final Path redisPasswordFile = sensitiveInput;
             Files.writeString(runtimeFile, runtimeRenderer.render(cluster, normalizedNodes, node, settings,
@@ -164,14 +179,18 @@ public class RemoteStepRunner {
                 createEvidenceSnapshot(jobId, step, node, workDirectory, List.of());
                 activeVerificationPhase.set("before");
                 SshCommandResult before = sessions.withSession(cluster, node, session -> {
+                    session.workDirectory(settings.k8sHome());
                     createRemoteDirectories(session, remoteDirectory, List.of());
                     ssh.upload(session, runtimeFile, remoteDirectory + "runtime.env");
                     ssh.upload(session, verifyFile, remoteDirectory + "verify.sh");
+                    if (Files.exists(managedConfigLibrary)) {
+                        ssh.upload(session, managedConfigLibrary, remoteDirectory + "managed_config.sh");
+                    }
                     restrictRemoteJobDirectory(session, jobId);
                     try {
                         uploadRedisPassword(session, redisPasswordFile, remoteDirectory);
-                        return ssh.execute(session, buildVerificationCommand(remoteDirectory),
-                                VERIFICATION_TIMEOUT);
+                        return executeLogged(session, buildVerificationCommand(remoteDirectory),
+                                VERIFICATION_TIMEOUT, live.get());
                     } finally {
                         removeRedisPassword(session, redisPasswordFile, remoteDirectory);
                     }
@@ -182,10 +201,11 @@ public class RemoteStepRunner {
                     if (step.recoveryScript() != null && !step.outputs().isEmpty()) {
                         activeVerificationPhase.set("before");
                         SshCommandResult recovered = sessions.withSession(cluster, node, session -> {
+                            session.workDirectory(settings.k8sHome());
                             ssh.upload(session, recoveryFile, remoteDirectory + "recovery.sh");
                             restrictRemoteJobDirectory(session, jobId);
-                            SshCommandResult recoveryResult = ssh.execute(
-                                    session, buildRecoveryCommand(remoteDirectory), VERIFICATION_TIMEOUT);
+                            SshCommandResult recoveryResult = executeLogged(
+                                    session, buildRecoveryCommand(remoteDirectory), VERIFICATION_TIMEOUT, live.get());
                             if (recoveryResult.exitCode() == 0) collectOutputs(session, jobId, step);
                             return recoveryResult;
                         });
@@ -193,7 +213,6 @@ public class RemoteStepRunner {
                         writeRecoveryEvidence(jobId, step, node, recovered);
                         if (recovered.exitCode() != 0) {
                             String message = "OUTPUT_RECOVERY_FAILED/exit_code=" + recovered.exitCode();
-                            writeLog(logPath, recovered.stdout(), recovered.stderr());
                             writeEvidenceOutcome(jobId, step.key(), node, logPath,
                                     false, recovered.exitCode(), message);
                             return new JobService.NodeOutcome(false, recovered.exitCode(), message,
@@ -201,14 +220,12 @@ public class RemoteStepRunner {
                         }
                         captureOutputEvidence(jobId, step, node);
                     }
-                    writeLog(logPath, before.stdout(), before.stderr());
                     writeEvidenceOutcome(jobId, step.key(), node, logPath,
                             true, 0, "PREVERIFY_SATISFIED");
                     return JobService.NodeOutcome.preverified(logPath.toString());
                 }
                 if (before.exitCode() != 10) {
                     String message = verificationFailure("PREVERIFY", before.exitCode());
-                    writeLog(logPath, before.stdout(), before.stderr());
                     writeEvidenceOutcome(jobId, step.key(), node, logPath,
                             false, before.exitCode(), message);
                     return new JobService.NodeOutcome(false, before.exitCode(), message,
@@ -222,7 +239,7 @@ public class RemoteStepRunner {
 
             ResourceResolution resources = resolveResources(jobId, step, settings);
             if (resources.error() != null) {
-                writeLog(logPath, "", resources.error() + "\n");
+                appendLog(live.get(), logPath, resources.error());
                 writeEvidenceOutcome(jobId, step.key(), node, logPath,
                         false, 2, resources.error());
                 return new JobService.NodeOutcome(false, 2, resources.error(), logPath.toString());
@@ -238,6 +255,10 @@ public class RemoteStepRunner {
             java.util.concurrent.atomic.AtomicReference<SshCommandResult> afterResult =
                     new java.util.concurrent.atomic.AtomicReference<>();
             SshCommandResult result = sessions.withSession(cluster, node, session -> {
+                session.workDirectory(settings.k8sHome());
+                ssh.preflightUploads(session, resources.files().stream()
+                        .map(resource -> new SshService.Upload(resource.localPath(), resource.remotePath(),
+                                "directory".equals(resource.kind()))).toList());
                 createRemoteDirectories(session, remoteDirectory, resources.files());
                 ssh.upload(session, runtimeFile, remoteDirectory + "runtime.env");
                 ssh.upload(session, scriptFile, remoteDirectory + "step.sh");
@@ -260,18 +281,18 @@ public class RemoteStepRunner {
                 restrictRemoteJobDirectory(session, jobId);
                 try {
                     uploadRedisPassword(session, redisPasswordFile, remoteDirectory);
-                    SshCommandResult executed = ssh.execute(
+                    SshCommandResult executed = executeLogged(
                             session, buildExecutionCommand(
                                     remoteDirectory, step, cluster, normalizedNodes, node),
-                            STEP_TIMEOUT);
+                            STEP_TIMEOUT, live.get());
                     if (executed.exitCode() != 0 || !usesPostVerification(step)) {
                         if (executed.exitCode() == 0) collectOutputs(session, jobId, step);
                         return executed;
                     }
                     postVerification.set(true);
                     activeVerificationPhase.set("after");
-                    SshCommandResult verified = ssh.execute(
-                            session, buildVerificationCommand(remoteDirectory), VERIFICATION_TIMEOUT);
+                    SshCommandResult verified = executeLogged(
+                            session, buildVerificationCommand(remoteDirectory), VERIFICATION_TIMEOUT, live.get());
                     activeVerificationPhase.set(null);
                     afterResult.set(verified);
                     if (verified.exitCode() == 0) collectOutputs(session, jobId, step);
@@ -285,7 +306,6 @@ public class RemoteStepRunner {
             if (afterResult.get() != null) {
                 writeVerificationEvidence(jobId, step, node, "after", afterResult.get());
             }
-            writeLog(logPath, result.stdout(), result.stderr());
             boolean success = result.exitCode() == 0;
             String message = success ? "执行成功" : postVerification.get()
                     ? verificationFailure("POSTVERIFY", result.exitCode())
@@ -299,8 +319,9 @@ public class RemoteStepRunner {
             String verificationPhase = activeVerificationPhase.get();
             String message = verificationPhase == null ? stableMessage(exception)
                     : verificationException(verificationPhase, exception);
+            message = live.get() == null ? JobLogService.sanitize(message) : live.get().sanitizeCapture(message);
             try {
-                writeLog(logPath, "", message + "\n");
+                appendLog(live.get(), logPath, message);
                 writeEvidenceOutcome(jobId, step.key(), node, logPath, false, 1, message);
             } catch (IOException suppressed) {
                 exception.addSuppressed(suppressed);
@@ -308,6 +329,7 @@ public class RemoteStepRunner {
             return new JobService.NodeOutcome(false, 1, message, logPath.toString(), "failed",
                     verificationPhase);
         } finally {
+            closeLog(live.get());
             if (sensitiveInput != null) {
                 try { Files.deleteIfExists(sensitiveInput); }
                 catch (IOException exception) { sensitiveInput.toFile().deleteOnExit(); }
@@ -353,25 +375,29 @@ public class RemoteStepRunner {
             Duration timeout) {
         Path logPath = dataDirectory.resolve("jobs").resolve(Long.toString(jobId))
                 .resolve("logs").resolve(stepKey).resolve(node.getHostname() + ".log");
+        java.util.concurrent.atomic.AtomicReference<StreamingJobLog> live = new java.util.concurrent.atomic.AtomicReference<>();
         try {
+            live.set(openLog(jobId, stepKey, node, logPath));
             writeCommandEvidence(jobId, stepKey, node, command);
             SshCommandResult result = sessions.withSession(cluster, node,
-                    session -> ssh.execute(session,
-                            "bash -lc " + RuntimeEnvRenderer.shellQuote(command), timeout));
-            writeLog(logPath, result.stdout(), result.stderr());
+                    session -> executeLogged(session,
+                            "bash -lc " + RuntimeEnvRenderer.shellQuote(command), timeout, live.get()));
             writeEvidenceOutcome(jobId, stepKey, node, logPath, result.exitCode() == 0,
                     result.exitCode(), result.exitCode() == 0
                             ? "执行成功" : "执行失败，退出码: " + result.exitCode());
             return new CommandOutcome(result.exitCode(), result.stdout(), result.stderr(), logPath.toString());
         } catch (Exception exception) {
             String message = stableMessage(exception);
+            message = live.get() == null ? JobLogService.sanitize(message) : live.get().sanitizeCapture(message);
             try {
-                writeLog(logPath, "", message + "\n");
+                appendLog(live.get(), logPath, message);
                 writeEvidenceOutcome(jobId, stepKey, node, logPath, false, 1, message);
             } catch (IOException suppressed) {
                 exception.addSuppressed(suppressed);
             }
             return new CommandOutcome(1, "", message, logPath.toString());
+        } finally {
+            closeLog(live.get());
         }
     }
 
@@ -415,14 +441,7 @@ public class RemoteStepRunner {
             int separator = resource.remotePath().lastIndexOf('/');
             if (separator > 0) directories.add(resource.remotePath().substring(0, separator));
         }
-        String mkdir = "umask 077 && mkdir -p " + directories.stream().distinct()
-                .map(RuntimeEnvRenderer::shellQuote)
-                .collect(java.util.stream.Collectors.joining(" "));
-        SshCommandResult result = ssh.execute(
-                session, "bash -lc " + RuntimeEnvRenderer.shellQuote(mkdir), DIRECTORY_TIMEOUT);
-        if (result.exitCode() != 0) {
-            throw new IOException("创建远端目录失败，退出码: " + result.exitCode());
-        }
+        ssh.ensureDirectories(session, directories);
     }
 
     private void restrictRemoteJobDirectory(SshSession session, long jobId) throws IOException {
@@ -742,10 +761,41 @@ public class RemoteStepRunner {
         }
     }
 
+    private StreamingJobLog openLog(long jobId, String stepKey, Node node, Path path) throws IOException {
+        long nodeId = node.getId() == null ? 0 : node.getId();
+        if (jobLogs != null) return jobLogs.open(jobId, stepKey, nodeId, node.getHostname(), path);
+        return new StreamingJobLog(path, new JobLogService.LogContext(jobId, stepKey, nodeId,
+                node.getHostname(), 0, stepKey, "", ""), entries -> { });
+    }
+
+    private SshCommandResult executeLogged(SshSession session, String command, Duration timeout,
+            StreamingJobLog log) throws IOException {
+        try {
+            SshCommandResult result = ssh.executeStreaming(session, command, timeout, log);
+            return new SshCommandResult(result.exitCode(), log.sanitizeCapture(result.stdout()),
+                    log.sanitizeCapture(result.stderr()));
+        } finally {
+            log.endCommand();
+        }
+    }
+
+    private static void appendLog(StreamingJobLog log, Path path, String message) throws IOException {
+        if (log == null) writeLog(path, "", message + "\n");
+        else { log.accept("stderr", message + "\n"); log.endCommand(); }
+    }
+
+    private void closeLog(StreamingJobLog log) {
+        if (log == null) return;
+        try {
+            if (jobLogs != null) jobLogs.release(log); else log.close();
+        } catch (IOException ignored) { /* Earlier writes already report their failure. */ }
+    }
+
     private static void writeLog(Path path, String stdout, String stderr) throws IOException {
         Files.createDirectories(path.getParent());
-        Files.writeString(path, (stdout == null ? "" : stdout) + (stderr == null ? "" : stderr),
-                StandardCharsets.UTF_8);
+        Files.writeString(path, JobLogService.sanitize((stdout == null ? "" : stdout)
+                + (stderr == null ? "" : stderr)), StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
     }
 
     private void createEvidenceSnapshot(

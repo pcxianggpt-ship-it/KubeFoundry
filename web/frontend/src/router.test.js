@@ -38,6 +38,7 @@ describe('router', () => {
 
     await router.push('/cluster-install/9/reset');
     expect(router.currentRoute.value.name).toBe('reset-confirm');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/9/reset');
 
     await router.push('/jobs/88/execution');
     expect(router.currentRoute.value.name).toBe('job-execution');
@@ -46,5 +47,18 @@ describe('router', () => {
     await router.push('/cluster-install/9/jobs/88');
     expect(router.currentRoute.value.name).toBe('cluster-job-execution');
     expect(router.currentRoute.value.params).toMatchObject({ clusterId: '9', jobId: '88' });
+  });
+
+  it('恢复及重置模块有独立列表、集群概览和任务路由', async () => {
+    const router = createAppRouter(createMemoryHistory());
+    for (const [path, name] of [
+      ['/cluster-recovery', 'cluster-recovery-list'],
+      ['/cluster-recovery/9', 'recovery-overview'],
+      ['/cluster-recovery/9/reset', 'reset-confirm'],
+      ['/cluster-recovery/9/jobs/88', 'recovery-job-execution']
+    ]) {
+      await router.push(path);
+      expect(router.currentRoute.value.name).toBe(name);
+    }
   });
 });

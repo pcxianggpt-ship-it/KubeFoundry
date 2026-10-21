@@ -51,7 +51,13 @@ phase3_helm_upgrade() {
     if [[ "${KF_COMPONENT_MEDIA_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
         labels+=",kubefoundry.io/media-sha256=${KF_COMPONENT_MEDIA_SHA256:0:63}"
     fi
-    [ "${KF_HELM_ATOMIC:-0}" = 1 ] && atomic_args+=(--atomic)
+    if [ "${KF_HELM_ATOMIC:-0}" = 1 ]; then
+        case "$(helm version --short)" in
+            v3.*) atomic_args+=(--atomic) ;;
+            v4.*) atomic_args+=(--rollback-on-failure) ;;
+            *) log_error "不支持的 Helm 主版本"; return 1 ;;
+        esac
+    fi
     helm upgrade --install "${release}" "${chart}" --namespace "${namespace}" \
         --create-namespace --wait --timeout "${KF_HELM_TIMEOUT:-10m}" \
         "${atomic_args[@]}" --labels "${labels}" "$@"

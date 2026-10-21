@@ -53,11 +53,14 @@ public class JavaSshNodeTestRunner implements NodeTestRunner {
         try (SshClientFactory clients = new SshClientFactory(
                 fingerprints.forNode(node.getId(), node.getHostname(), expectedConfigVersion));
              SshSession session = clients.connectWithKey(spec, clusterKey.keyPair())) {
-            SshCommandResult result = ssh.execute(session, PROBE_COMMAND, COMMAND_TIMEOUT);
+            SshCommandResult result = ssh.executeAsLogin(session, PROBE_COMMAND, COMMAND_TIMEOUT);
             if (result.exitCode() != 0) {
                 throw new IOException("环境探测失败，退出码: " + result.exitCode());
             }
-            return parseProbe(result.stdout());
+            NodeProbe probe = parseProbe(result.stdout());
+            reporter.report("privilege_verifying");
+            ssh.requireRootAccess(session);
+            return probe;
         }
     }
 

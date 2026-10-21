@@ -60,6 +60,9 @@ class InstallationSnapshotServiceTest {
                 ComponentInstallationStateService.JOB_TYPE, Map.of(
                         "kube-media/03.setup_file/v1/helmapp/nfs/nfs-subdir-external-provisioner",
                         "d".repeat(64)));
+        ReflectionTestUtils.setField(base, "id", 1L);
+        ReflectionTestUtils.setField(olderComponent, "id", 2L);
+        ReflectionTestUtils.setField(newestComponent, "id", 3L);
         when(snapshots.findTopByCluster_IdAndJob_TypeOrderByIdDesc(1L, "install"))
                 .thenReturn(Optional.of(base));
         when(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(

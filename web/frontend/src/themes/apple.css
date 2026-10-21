@@ -84,7 +84,7 @@
 html:where([data-kf-theme="apple"]),
 :where([data-kf-theme="apple"]) body,
 :where([data-kf-theme="apple"]) #app {
-  min-width: 320px;
+  min-width: min(320px, 100%);
   min-height: 100%;
   margin: 0;
 }

@@ -39,6 +39,10 @@ class SshServiceTest {
     Path remoteRoot;
     KeyPair clientKeyPair;
     List<PublicKey> presentedKeys;
+    List<String> commands;
+    String actualUid = "0";
+    String privilegeMarker = "__KF_ROOT_BASH__=0\n";
+    int privilegeExitCode;
 
     @BeforeEach
     void startServer() throws Exception {
@@ -55,11 +59,15 @@ class SshServiceTest {
         keyPairGenerator.initialize(new ECGenParameterSpec("secp256r1"));
         clientKeyPair = keyPairGenerator.generateKeyPair();
         presentedKeys = new CopyOnWriteArrayList<>();
+        commands = new CopyOnWriteArrayList<>();
         server.setPublickeyAuthenticator((username, key, session) -> {
             presentedKeys.add(key);
             return "root".equals(username);
         });
-        server.setCommandFactory((channel, command) -> new TestCommand(command));
+        server.setCommandFactory((channel, command) -> {
+            commands.add(command);
+            return new TestCommand(command);
+        });
         server.setSubsystemFactories(List.of(new SftpSubsystemFactory.Builder().build()));
         server.setFileSystemFactory(new VirtualFileSystemFactory(remoteRoot));
         server.start();
@@ -95,6 +103,64 @@ class SshServiceTest {
             SshCommandResult result = service.execute(session, "failure", Duration.ofSeconds(3));
             assertThat(result.exitCode()).isEqualTo(7);
             assertThat(result.stderr()).isEqualTo("failed\n");
+        }
+    }
+
+    @Test
+    void usesActualUidInsteadOfRootAccountNameAndElevatesTheWholeCommand() throws Exception {
+        actualUid = "1001";
+        String command = "printf '%s\\n' 'quoted'; touch /root/payload && cat /root/payload > /root/out";
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            service.requireRootAccess(session);
+            assertThat(session.loginUid()).isEqualTo("1001");
+            assertThat(session.usesSudo()).isTrue();
+            service.execute(session, command, Duration.ofSeconds(3));
+            service.executeAsLogin(session, "success", Duration.ofSeconds(3));
+            assertThat(commands.get(0)).isEqualTo("/usr/bin/id -u");
+            assertThat(commands.get(1)).startsWith("sudo -n -k -H -u root -- /bin/bash -p -c ");
+            assertThat(commands.get(2)).isEqualTo(session.command(command))
+                    .startsWith("sudo -n -k -H -u root -- /bin/bash -p -c ")
+                    .doesNotContain("sudo -E");
+            assertThat(commands.get(3)).isEqualTo("success");
+        }
+    }
+
+    @Test
+    void rootUidRunsGuardedBashWithoutSudo() throws Exception {
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            service.requireRootAccess(session);
+            assertThat(session.hasRootContext()).isTrue();
+            assertThat(session.usesSudo()).isFalse();
+            assertThat(session.command("id -u")).startsWith("/bin/bash -p -c ").doesNotContain("sudo ");
+        }
+    }
+
+    @Test
+    void refusesSuccessfulSudoWhichDidNotActuallyBecomeRootAndClearsPreviousAccess() throws Exception {
+        actualUid = "1001";
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            service.requireRootAccess(session);
+            privilegeMarker = "__KF_ROOT_BASH__=1001\n";
+            assertThatThrownBy(() -> service.requireRootAccess(session))
+                    .isInstanceOf(SshPrivilegeException.class).hasMessageContaining("免密 sudo");
+            assertThat(session.hasRootContext()).isFalse();
+            assertThat(session.loginUid()).isNull();
+        }
+    }
+
+    @Test
+    void rejectsPasswordOrTtyDependentSudoAndMalformedLoginUid() throws Exception {
+        actualUid = "1001";
+        privilegeExitCode = 1;
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            assertThatThrownBy(() -> service.requireRootAccess(session))
+                    .isInstanceOf(SshPrivilegeException.class).hasMessageContaining("终端交互");
+            assertThat(session.hasRootContext()).isFalse();
+            actualUid = "1001; touch /root/unsafe";
+            commands.clear();
+            assertThatThrownBy(() -> service.requireRootAccess(session))
+                    .isInstanceOf(IOException.class).hasMessageContaining("实际 UID");
+            assertThat(commands).containsExactly("/usr/bin/id -u");
         }
     }
 
@@ -309,6 +375,37 @@ class SshServiceTest {
     }
 
     @Test
+    void streamsBeforeExitAndDecodesSplitChineseAndFinalStderr() throws Exception {
+        var firstLine = new java.util.concurrent.CountDownLatch(1);
+        List<String> stdout = new CopyOnWriteArrayList<>();
+        List<String> stderr = new CopyOnWriteArrayList<>();
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            var future = executor.submit(() -> service.executeStreaming(session, "stream",
+                    Duration.ofSeconds(3), (stream, text) -> {
+                        (stream.equals("stdout") ? stdout : stderr).add(text);
+                        if (String.join("", stdout).contains("中文就绪\n")) firstLine.countDown();
+                    }));
+            assertThat(firstLine.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(future.isDone()).isFalse();
+            assertThat(future.get(3, java.util.concurrent.TimeUnit.SECONDS).exitCode()).isZero();
+            assertThat(String.join("", stdout)).isEqualTo("中文就绪\n");
+            assertThat(String.join("", stderr)).isEqualTo("错误尾部");
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test
+    void keepsAlreadyStreamedTailWhenCommandTimesOut() throws Exception {
+        List<String> output = new CopyOnWriteArrayList<>();
+        try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
+            assertThatThrownBy(() -> service.executeStreaming(session, "stream-timeout",
+                    Duration.ofMillis(300), (stream, text) -> output.add(text)))
+                    .isInstanceOf(SshCommandTimeoutException.class);
+            assertThat(String.join("", output)).contains("中文就绪\n", "错误尾部");
+        }
+    }
+
+    @Test
     void closesClientPromptlyAfterRemoteDisconnect() throws Exception {
         SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray());
         server.stop(true);
@@ -337,7 +434,7 @@ class SshServiceTest {
         }
     }
 
-    private static final class TestCommand extends AbstractCommandSupport {
+    private final class TestCommand extends AbstractCommandSupport {
         private TestCommand(String command) {
             super(command, null);
         }
@@ -345,7 +442,26 @@ class SshServiceTest {
         @Override
         public void run() {
             try {
-                if ("success".equals(getCommand())) {
+                if (getCommand().equals("/usr/bin/id -u")) {
+                    getOutputStream().write((actualUid + "\n").getBytes(StandardCharsets.UTF_8));
+                    getOutputStream().flush();
+                    onExit(0);
+                } else if (getCommand().contains("__KF_ROOT_BASH__")) {
+                    getOutputStream().write(privilegeMarker.getBytes(StandardCharsets.UTF_8));
+                    getOutputStream().flush();
+                    onExit(privilegeExitCode);
+                } else if (getCommand().startsWith("stream")) {
+                    byte[] chinese = "中文就绪\n".getBytes(StandardCharsets.UTF_8);
+                    for (byte value : chinese) {
+                        getOutputStream().write(value);
+                        getOutputStream().flush();
+                        Thread.sleep(3);
+                    }
+                    getErrorStream().write("错误尾部".getBytes(StandardCharsets.UTF_8));
+                    getErrorStream().flush();
+                    Thread.sleep(1000);
+                    onExit(0);
+                } else if ("success".equals(getCommand())) {
                     getOutputStream().write("done\n".getBytes(StandardCharsets.UTF_8));
                     getOutputStream().flush();
                     onExit(0);

@@ -28,11 +28,14 @@
             :aria-hidden="isMobile && !navigationOpen ? 'true' : undefined"
             :inert="isMobile && !navigationOpen ? '' : undefined"
           >
-            <RouterLink :to="{ name: 'cluster-config-list' }" :class="{ 'is-section-active': !installSection }" @click="closeNavigation()">
+            <RouterLink :to="{ name: 'cluster-config-list' }" :class="{ 'is-section-active': !installSection && !recoverySection }" @click="closeNavigation()">
               <span>集群配置</span>
             </RouterLink>
             <RouterLink :to="{ name: 'cluster-install-list' }" :class="{ 'is-section-active': installSection }" @click="closeNavigation()">
               <span>集群安装</span>
+            </RouterLink>
+            <RouterLink :to="{ name: 'cluster-recovery-list' }" :class="{ 'is-section-active': recoverySection }" @click="closeNavigation()">
+              <span>集群恢复及重置</span>
             </RouterLink>
           </nav>
 
@@ -82,11 +85,14 @@
         </RouterLink>
         <span class="app-version">v{{ version }}</span>
         <nav aria-label="主导航" class="primary-navigation">
-          <RouterLink :to="{ name: 'cluster-config-list' }" :class="{ 'is-section-active': !installSection }" @click="closeNavigation()">
+          <RouterLink :to="{ name: 'cluster-config-list' }" :class="{ 'is-section-active': !installSection && !recoverySection }" @click="closeNavigation()">
             <Setting aria-hidden="true" /><span>集群配置</span>
           </RouterLink>
           <RouterLink :to="{ name: 'cluster-install-list' }" :class="{ 'is-section-active': installSection }" @click="closeNavigation()">
             <Box aria-hidden="true" /><span>集群安装</span>
+          </RouterLink>
+          <RouterLink :to="{ name: 'cluster-recovery-list' }" :class="{ 'is-section-active': recoverySection }" @click="closeNavigation()">
+            <RefreshLeft aria-hidden="true" /><span>集群恢复及重置</span>
           </RouterLink>
         </nav>
         <ThemeSwitcher location="classic" />
@@ -117,19 +123,20 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
-import { Box, CircleCheckFilled, Close, Menu, Setting, WarningFilled } from '@element-plus/icons-vue';
+import { Box, CircleCheckFilled, Close, Menu, RefreshLeft, Setting, WarningFilled } from '@element-plus/icons-vue';
 import { version } from '../../package.json';
 import ThemeSwitcher from '../components/ThemeSwitcher.vue';
 import { theme } from '../themes/theme';
 
 const route = useRoute();
 const installSection = computed(() => route?.path.startsWith('/cluster-install') || route?.path.startsWith('/jobs'));
-const sectionTitle = computed(() => installSection.value ? '集群安装' : '集群配置');
-const sectionRoute = computed(() => ({ name: installSection.value ? 'cluster-install-list' : 'cluster-config-list' }));
+const recoverySection = computed(() => route?.path.startsWith('/cluster-recovery'));
+const sectionTitle = computed(() => recoverySection.value ? '集群恢复及重置' : installSection.value ? '集群安装' : '集群配置');
+const sectionRoute = computed(() => ({ name: recoverySection.value ? 'cluster-recovery-list' : installSection.value ? 'cluster-install-list' : 'cluster-config-list' }));
 const pageContext = computed(() => {
   if (route?.params?.jobId) return '任务进度';
   const context = { 'cluster-info': '集群信息', nodes: '服务器节点', components: 'Kubemate 组件', precheck: '部署预检查' };
-  return context[route?.params?.stage] || ({ 'install-overview': '安装概览', 'install-confirm': '安装确认', 'reset-confirm': '远程重置', 'install-precheck': '部署预检查' }[route?.name]) || 'Kubernetes 部署工作区';
+  return context[route?.params?.stage] || ({ 'install-overview': '安装概览', 'component-management': '组件管理', 'install-confirm': '安装确认', 'reset-confirm': '远程重置', 'recovery-overview': '集群维护', 'install-precheck': '部署预检查' }[route?.name]) || 'Kubernetes 部署工作区';
 });
 
 const navigationOpen = ref(false);

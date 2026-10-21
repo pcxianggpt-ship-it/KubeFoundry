@@ -13,8 +13,10 @@ project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tests=(
     test_acceptance_scripts.sh
     test_containerd_root_config.sh
+    test_buildkit_registry_config.sh
     test_environment_sysctl.sh
     test_etcd_backup.sh
+    test_etcd_restore.sh
     test_fixed_api_server_port.sh
     test_jre_target_jdk.sh
     test_managed_config_ownership.sh
@@ -28,6 +30,10 @@ tests=(
     test_phase3_traefik.sh
     test_redis_sentinel.sh
     test_reset_component_cleanup.sh
+    test_reset_containers.sh
+    test_standalone_step.sh
+    test_external_registries.sh
+    test_component_lifecycle.sh
     test_verify_contract.sh
     test_web_package_deploy.sh
     test_yum_repo_permissions.sh

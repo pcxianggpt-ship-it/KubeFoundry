@@ -9,6 +9,8 @@
       <div class="page-actions">
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         <RouterLink class="el-button" :to="configRoute">查看配置</RouterLink>
+        <RouterLink class="el-button" data-testid="manage-components-from-overview" :to="componentsRoute">管理组件</RouterLink>
+        <RouterLink class="el-button" data-testid="cluster-recovery-from-overview" :to="recoveryRoute">恢复及重置</RouterLink>
       </div>
     </header>
 
@@ -24,7 +26,6 @@
         <div><span>最近预检查</span><strong>{{ jobLabel(latestPrecheck) }}</strong></div>
         <div><span>最近安装</span><strong>{{ jobLabel(latestInstall) }}</strong></div>
         <div><span>最近组件补装</span><strong>{{ jobLabel(latestComponentInstall) }}</strong></div>
-        <div><span>最近重置</span><strong>{{ jobLabel(latestReset) }}</strong></div>
       </section>
 
       <section class="install-overview-actions" aria-label="安装操作">
@@ -37,11 +38,6 @@
           <h2>组件补装</h2>
           <p>仅执行当前启用且尚未安装或安装失败的 Kubemate 组件组。</p>
           <el-button data-testid="start-component-install" type="primary" plain :disabled="Boolean(activeJob)" @click="startComponents">安装待安装组件</el-button>
-        </div>
-        <div>
-          <h2>远程重置</h2>
-          <p>{{ resetAvailable ? '清理受管 Kubernetes 数据。此操作不可恢复。' : '集群配置锁定且无运行中的安装任务时可用。' }}</p>
-          <el-button data-testid="reset-cluster-from-overview" type="danger" plain :disabled="!resetAvailable" @click="goToReset">重置集群</el-button>
         </div>
       </section>
 
@@ -91,9 +87,7 @@ const clusterId = computed(() => String(route.params.clusterId));
 const latestPrecheck = computed(() => latest('precheck'));
 const latestInstall = computed(() => latest('install'));
 const latestComponentInstall = computed(() => latest('component_install'));
-const latestReset = computed(() => latest('reset'));
-const resetAvailable = computed(() => Boolean(cluster.value?.configuration_locked) && !activeJob.value);
-const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'reset'].includes(job.job_type)
+const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'node_test'].includes(job.job_type)
   && ['pending', 'running'].includes(job.status)) || null);
 const installJobs = computed(() => jobs.value
   .filter((job) => ['install', 'component_install'].includes(job.job_type))
@@ -102,7 +96,8 @@ const installAvailable = computed(() => !activeJob.value && !cluster.value?.conf
 const configurationLabel = computed(() => cluster.value?.configuration_locked ? '安装成功后已锁定' : '可编辑');
 const configRoute = computed(() => ({ name: 'cluster-config-workspace', params: { clusterId: clusterId.value, stage: 'cluster-info' } }));
 const precheckRoute = computed(() => ({ name: 'install-precheck', params: { clusterId: clusterId.value } }));
-const resetRoute = computed(() => ({ name: 'reset-confirm', params: { clusterId: clusterId.value } }));
+const recoveryRoute = computed(() => ({ name: 'recovery-overview', params: { clusterId: clusterId.value } }));
+const componentsRoute = computed(() => ({ name: 'component-management', params: { clusterId: clusterId.value } }));
 
 onMounted(load);
 watch(clusterId, load);
@@ -110,17 +105,16 @@ watch(clusterId, load);
 function items(payload) { return Array.isArray(payload) ? payload : payload?.items || []; }
 function latest(type) { return jobs.value.filter((job) => job.job_type === type).sort((a, b) => b.id - a.id)[0] || null; }
 function jobLabel(job) { return job ? `${jobTypeLabel(job.job_type)}${statusLabel(job.status)}` : '暂无任务'; }
-function jobTypeLabel(type) { return { precheck: '预检查', install: '安装', component_install: '组件补装', reset: '重置' }[type] || '任务'; }
+function jobTypeLabel(type) { return { precheck: '预检查', install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', reset: '重置', restore: '恢复', node_test: '节点测试' }[type] || '任务'; }
 function statusLabel(status) { return { pending: '等待中', running: '执行中', success: '成功', partial_success: '部分成功', failed: '失败', interrupted: '已中断' }[status] || '未完成'; }
 function runModeLabel(job) {
   if (job.run_mode === 'resume') return `断点续跑自 #${job.source_job_id}`;
   if (job.run_mode === 'rerun') return `全量重跑自 #${job.source_job_id}`;
   return '正常执行';
 }
-function jobRoute(job) { return { name: 'cluster-job-execution', params: { clusterId: clusterId.value, jobId: String(job.id) } }; }
+function jobRoute(job) { return { name: ['reset', 'restore'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: { clusterId: clusterId.value, jobId: String(job.id) } }; }
 function formatTime(value) { return value ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value)) : '-'; }
 function goToPrecheck() { if (installAvailable.value) router.push(precheckRoute.value); }
-function goToReset() { if (resetAvailable.value) router.push(resetRoute.value); }
 async function startComponents() {
   if (activeJob.value) return;
   try {

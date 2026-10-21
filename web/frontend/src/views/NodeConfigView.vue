@@ -46,10 +46,31 @@
         title="部分节点测试失败"
       >
         <template #default>
-          <span>{{ failedSummary }}</span>
-          <el-button data-testid="retry-failed-nodes" link type="primary" :disabled="!canTest" @click="runTest">重新测试全部节点</el-button>
+          <span class="node-test-failure-list" role="list">
+            <span v-for="node in failedNodes" :key="node.id" class="node-test-failure" role="listitem">
+              <strong>{{ node.hostname || '草稿节点' }}：</strong>{{ node.node_test_message || '请查看活动日志' }}
+            </span>
+          </span>
+          <span class="node-test-alert-actions">
+            <el-button
+              v-if="sudoFailedNodes.length || keyFailedNodes.length"
+              data-testid="show-node-config-help"
+              link
+              type="primary"
+              :aria-expanded="showConfigHelp"
+              aria-controls="node-test-config-help"
+              @click="configHelpExpanded = !configHelpExpanded"
+            >
+              {{ showConfigHelp ? '收起配置方法' : '查看配置方法' }}
+            </el-button>
+            <el-button data-testid="retry-failed-nodes" link type="primary" :disabled="!canTest" @click="runTest">重新测试全部节点</el-button>
+          </span>
         </template>
       </el-alert>
+      <div v-if="showConfigHelp" id="node-test-config-help">
+        <NodeSshKeyHelp v-if="keyFailedNodes.length" :nodes="keyFailedNodes" />
+        <NodeSudoHelp v-if="sudoFailedNodes.length" :nodes="sudoFailedNodes" />
+      </div>
       <NodeTable
         :nodes="nodes"
         :selected-ids="selectedIds"
@@ -70,6 +91,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Connection, CopyDocument, Monitor, Plus, Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import NodeEditor from '../components/nodes/NodeEditor.vue';
+import NodeSshKeyHelp from '../components/nodes/NodeSshKeyHelp.vue';
+import NodeSudoHelp from '../components/nodes/NodeSudoHelp.vue';
 import NodeTable from '../components/nodes/NodeTable.vue';
 import NodeTestActivity from '../components/nodes/NodeTestActivity.vue';
 import { nodeStatusLabel } from '../components/nodes/nodeStatus';
@@ -90,19 +113,26 @@ const connected = ref(false);
 const errorMessage = ref('');
 const editorOpen = ref(false);
 const editingNode = ref(null);
+const configHelpExpanded = ref(false);
 let eventSource;
 let activityId = 0;
 
 const failedNodes = computed(() => nodes.value.filter((node) => node.node_test_status === 'failed'));
-const failedSummary = computed(() => failedNodes.value
-  .map((node) => `${node.hostname || '草稿节点'}：${node.node_test_message || '请查看活动日志'}`)
-  .join('；'));
+const sudoFailedNodes = computed(() => failedNodes.value.filter((node) =>
+  node.ssh_user !== 'root' && /不接受\s*sudo\s*口令|免密\s*sudo|NOPASSWD/i.test(node.node_test_message || '')));
+const keyFailedNodes = computed(() => failedNodes.value.filter((node) =>
+  /写入\s*authorized_keys\s*失败/i.test(node.node_test_message || '')));
+const showConfigHelp = computed(() => configHelpExpanded.value
+  && (sudoFailedNodes.value.length > 0 || keyFailedNodes.value.length > 0));
 const canTest = computed(() => !props.locked && !running.value && nodes.value.length > 0 && nodes.value.every((node) =>
   !node.is_draft && node.hostname && node.ip && node.has_password));
 
 onMounted(loadNodes);
 onBeforeUnmount(disconnect);
-watch(() => props.clusterId, loadNodes);
+watch(() => props.clusterId, () => {
+  configHelpExpanded.value = false;
+  loadNodes();
+});
 
 function normalizeList(payload) {
   if (Array.isArray(payload)) return payload;
@@ -177,6 +207,7 @@ async function removeNode(node) {
 
 async function runTest() {
   if (props.locked || running.value || !nodes.value.length) return;
+  configHelpExpanded.value = false;
   running.value = true;
   activities.value = [];
   errorMessage.value = '';
@@ -247,3 +278,27 @@ function disconnect() {
   connected.value = false;
 }
 </script>
+
+<style scoped>
+.node-test-failure-list {
+  display: grid;
+  gap: 8px;
+}
+
+.node-test-failure {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.node-test-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.node-test-alert-actions :deep(.el-button) {
+  margin-left: 0;
+}
+</style>

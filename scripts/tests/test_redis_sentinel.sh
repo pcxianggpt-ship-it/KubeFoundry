@@ -19,6 +19,7 @@ for argument in "$@"; do
   fi
 done
 case "$*" in
+  'version --short') printf 'v%s.0.0\n' "${KF_REDIS_HELM_MAJOR:-3}" ;;
   *"status kubefoundry-redis --namespace redis-sentinel"*) exit "${KF_REDIS_LEGACY_STATUS:-1}" ;;
   *"status redis --namespace redis-sentinel -o json"*)
     printf '%s\n' '{"info":{"status":"deployed"}}' ;;
@@ -151,6 +152,8 @@ test -f "${KF_REDIS_RENDERED_VALUES_OK}"
 
 grep -q -- '^upgrade --install redis .*redis-28.0.12.tgz --namespace redis-sentinel .*--atomic .*--labels app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=redis_sentinel,kubefoundry.io/media-sha256=' \
     "${KF_REDIS_HELM_LOG}"
+KF_REDIS_HELM_MAJOR=4 bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh"
+grep -q '^upgrade --install redis .*--rollback-on-failure ' "${KF_REDIS_HELM_LOG}"
 test ! -s "${KF_REDIS_CURL_LOG}"
 redis_image=$(sed -n '/^image:$/,/^master:$/p' "${MEDIA}/values-sentinel.yaml")
 sentinel_image=$(sed -n '/^sentinel:$/,/^networkPolicy:$/p' "${MEDIA}/values-sentinel.yaml")

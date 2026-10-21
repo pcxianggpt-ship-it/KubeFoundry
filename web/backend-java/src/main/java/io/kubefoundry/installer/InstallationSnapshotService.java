@@ -57,19 +57,38 @@ public class InstallationSnapshotService {
 
     @Transactional
     public void capture(long jobId, Cluster cluster, List<Node> nodes, java.util.Map<String, String> mediaChecksums) {
-        Job job = jobs.findById(jobId)
-                .orElseThrow(() -> new IllegalArgumentException("安装任务不存在: " + jobId));
-        if (!"install".equals(job.getType())
-                && !ComponentInstallationStateService.JOB_TYPE.equals(job.getType())) {
-            throw new IllegalArgumentException("只能为安装或组件安装任务创建配置快照");
-        }
-        if (!job.getCluster().getId().equals(cluster.getId())) {
-            throw new IllegalArgumentException("安装快照所属集群不匹配");
-        }
         InstallationSnapshotPayload payload = withRuntimeSettings(
                 InstallationSnapshotPayload.capture(
                         cluster, nodes, componentGroups(cluster.getId()), mediaChecksums),
                 cluster, nodes);
+        savePayload(jobId, cluster, payload);
+    }
+
+    /** 组件计划和快照使用同一份配置，避免准入时再次计算运行参数。 */
+    @Transactional
+    public void capture(long jobId, Cluster cluster, InstallationSnapshotPayload frozen,
+            Map<String, String> mediaChecksums) {
+        if (frozen == null || frozen.clusterId() != cluster.getId()
+                || frozen.componentConfigurationVersion() != cluster.getComponentConfigVersion()) {
+            throw new IllegalStateException("组件计划快照与当前集群配置不匹配");
+        }
+        InstallationSnapshotPayload payload = new InstallationSnapshotPayload(
+                frozen.clusterId(), frozen.clusterName(), frozen.kubernetesVersion(), frozen.kubernetesWorkDir(),
+                frozen.imageRegistryType(), frozen.nodes(), frozen.componentConfigurationVersion(),
+                frozen.componentGroups(), frozen.componentPlanVersion(), mediaChecksums,
+                frozen.clusterConfiguration(), frozen.runtimeSettings());
+        savePayload(jobId, cluster, payload);
+    }
+
+    private void savePayload(long jobId, Cluster cluster, InstallationSnapshotPayload payload) {
+        Job job = jobs.findById(jobId)
+                .orElseThrow(() -> new IllegalArgumentException("安装任务不存在: " + jobId));
+        if (!ComponentInstallationStateService.supportsJobType(job.getType())) {
+            throw new IllegalArgumentException("只能为安装或组件操作任务创建配置快照");
+        }
+        if (!job.getCluster().getId().equals(cluster.getId())) {
+            throw new IllegalArgumentException("安装快照所属集群不匹配");
+        }
         try {
             snapshots.save(new InstallationSnapshot(job, cluster, mapper.writeValueAsString(payload)));
         } catch (JsonProcessingException exception) {
@@ -157,9 +176,13 @@ public class InstallationSnapshotService {
                 .orElseThrow(() -> new IllegalArgumentException("集群没有可用于远程重置的安装快照"));
         InstallationSnapshotPayload installPayload = readPayload(snapshot);
         Map<String, String> mediaChecksums = new LinkedHashMap<>();
-        for (InstallationSnapshot componentSnapshot : snapshots
+        List<InstallationSnapshot> componentSnapshots = new java.util.ArrayList<>(snapshots
                 .findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
-                        clusterId, ComponentInstallationStateService.JOB_TYPE, "success")) {
+                        clusterId, ComponentInstallationStateService.JOB_TYPE, "success"));
+        componentSnapshots.addAll(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
+                clusterId, ComponentInstallationStateService.REINSTALL_JOB_TYPE, "success"));
+        componentSnapshots.sort(java.util.Comparator.comparing(InstallationSnapshot::getId).reversed());
+        for (InstallationSnapshot componentSnapshot : componentSnapshots) {
             readPayload(componentSnapshot).mediaChecksums()
                     .forEach(mediaChecksums::putIfAbsent);
         }

@@ -2,12 +2,12 @@
   <section class="page-view job-execution-view">
     <div class="execution-toolbar">
       <nav class="execution-breadcrumb" aria-label="当前位置">
-        <RouterLink :to="{ name: 'cluster-install-list' }">集群安装</RouterLink>
+        <RouterLink :to="componentJob ? clusterRoute : sectionRoute">{{ componentJob ? '组件管理' : recoveryJob ? '集群恢复及重置' : '集群安装' }}</RouterLink>
         <span aria-hidden="true">/</span>
         <span aria-current="page">{{ cluster.name || '集群任务' }}</span>
         <span v-if="job.id" class="execution-job-number">任务 #{{ job.id }}</span>
       </nav>
-      <RouterLink class="el-button" :to="{ name: 'cluster-install-list' }"><ArrowLeft aria-hidden="true" />返回集群</RouterLink>
+      <RouterLink class="el-button" :to="componentJob ? clusterRoute : sectionRoute"><ArrowLeft aria-hidden="true" />{{ componentJob ? '返回组件管理' : '返回集群' }}</RouterLink>
     </div>
     <header class="execution-hero">
       <div class="execution-heading-row">
@@ -50,7 +50,7 @@
           <div v-if="!deploymentUnits.length" class="execution-empty" role="status">暂未生成部署步骤。</div>
           </div>
           <div class="execution-stage-footer">
-            <RouterLink v-if="job.cluster_id" class="back-link" :to="clusterRoute"><ArrowLeft aria-hidden="true" />返回安装概览</RouterLink>
+            <RouterLink v-if="job.cluster_id" class="back-link" :to="clusterRoute"><ArrowLeft aria-hidden="true" />{{ componentJob ? '返回组件管理' : recoveryJob ? '返回恢复及重置' : '返回安装概览' }}</RouterLink>
             <small>{{ runModeLabel }}</small>
           </div>
         </aside>
@@ -86,6 +86,7 @@ import NodeExecutionTable from '../components/jobs/NodeExecutionTable.vue';
 import LiveLogViewer from '../components/jobs/LiveLogViewer.vue';
 import StepStatusIcon from '../components/jobs/StepStatusIcon.vue';
 import { groupDeploymentUnits } from '../components/jobs/deploymentUnits';
+import { mergeJobLogs } from '../components/jobs/jobLogs';
 import { canResumeJob, executionStatusTone, isTerminalJob, jobStatusLabel } from '../components/jobs/jobStatus';
 import { getCluster, getClusterJob, getJob, getJobLogs, getJobSteps, listNodes, resumeInstallJob, rerunInstallJob } from '../api/client';
 import { safeErrorMessage } from '../utils/redaction';
@@ -106,7 +107,11 @@ const deploymentUnits = computed(() => groupDeploymentUnits(stages.value));
 const statusTone = computed(() => executionStatusTone(job.value.status));
 const progressState = computed(() => ['failed', 'interrupted'].includes(job.value.status)
   ? 'exception' : ['success', 'partial_success'].includes(job.value.status) ? 'success' : undefined);
-const clusterRoute = computed(() => ({ name: 'install-overview', params: { clusterId: String(job.value.cluster_id) } }));
+const componentJob = computed(() => ['component_install', 'component_uninstall', 'component_reinstall'].includes(job.value.job_type));
+const recoveryJob = computed(() => ['reset', 'restore'].includes(job.value.job_type)
+  || (!job.value.job_type && route.name === 'recovery-job-execution'));
+const sectionRoute = computed(() => ({ name: recoveryJob.value ? 'cluster-recovery-list' : 'cluster-install-list' }));
+const clusterRoute = computed(() => ({ name: componentJob.value ? 'component-management' : recoveryJob.value ? 'recovery-overview' : 'install-overview', params: { clusterId: String(job.value.cluster_id) } }));
 const sourceJobRoute = computed(() => ({ name: 'cluster-job-execution', params: {
   clusterId: String(job.value.cluster_id), jobId: String(job.value.source_job_id)
 } }));
@@ -116,7 +121,7 @@ const retryKind = computed(() => job.value.run_mode === 'rerun' ? '全量重跑'
 const runModeLabel = computed(() => ['resume', 'rerun'].includes(job.value.run_mode)
   ? `${retryKind.value}任务${job.value.source_job_id ? ` · 来源 #${job.value.source_job_id}` : ''}`
   : '正常执行');
-const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件补装', reset: '重置', precheck: '预检查' }[job.value.job_type] || '集群'));
+const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', reset: '重置', restore: '恢复', precheck: '预检查', node_test: '节点测试' }[job.value.job_type] || '集群'));
 const currentStatusLabel = computed(() => job.value.status === 'running' ? `正在${jobTypeLabel.value}` : `${jobTypeLabel.value}${jobStatusLabel(job.value.status)}`);
 const selectedStage = computed(() => stages.value.find((stage) => stage.id === selectedStageId.value));
 const visibleNodes = computed(() => selectedStage.value?.nodes || stages.value.flatMap((stage) => stage.nodes || []));
@@ -130,7 +135,8 @@ const filteredLogs = computed(() => logs.value.filter((entry) =>
   && (!selectedNodeId.value || !entry.node_id || entry.node_id === selectedNodeId.value)));
 
 onMounted(() => loadSnapshot(true));
-watch(() => route.params.jobId, () => {
+watch(() => route.params.jobId, (jobId) => {
+  if (!jobId) { loadSequence++; disconnect(); return; }
   selectedStageId.value = '';
   selectedNodeId.value = '';
   stages.value = [];
@@ -154,11 +160,10 @@ async function loadSnapshot(reconnect) {
       : await getJob(route.params.jobId);
     if (sequence !== loadSequence || requestedJobId !== String(route.params.jobId)) return;
     const loadedJob = jobPayload?.data || jobPayload;
-    if (!route.params.clusterId) {
-      await router.replace({ name: 'cluster-job-execution', params: {
+    if (!route.params.clusterId || (['reset', 'restore'].includes(loadedJob.job_type) && route.name !== 'recovery-job-execution')) {
+      await router.replace({ name: ['reset', 'restore'].includes(loadedJob.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: {
         clusterId: String(loadedJob.cluster_id), jobId: requestedJobId
       } });
-      return;
     }
     const [clusterPayload, stepPayload, logPayload, nodePayload] = await Promise.all([
       getCluster(loadedJob.cluster_id), getJobSteps(requestedJobId), loadLogs(requestedJobId),
@@ -168,7 +173,7 @@ async function loadSnapshot(reconnect) {
     job.value = loadedJob;
     cluster.value = clusterPayload?.data || clusterPayload;
     stages.value = normalizeStages(items(stepPayload).sort((a, b) => a.order - b.order));
-    logs.value = normalizeLogs(logPayload);
+    logs.value = mergeJobLogs(normalizeLogs(logPayload), logs.value);
     nodeDetails.value = items(nodePayload);
     updatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
     if (!selectedStageId.value) selectedStageId.value = (stages.value.find((stage) => ['running', 'failed', 'interrupted'].includes(stage.status)) || stages.value[0])?.id || '';
@@ -197,7 +202,21 @@ function connect() {
   disconnect();
   const subscribedJobId = String(route.params.jobId);
   eventSource = new EventSource(`/api/jobs/${subscribedJobId}/events`); connected.value = true;
-  eventSource.onopen = () => { connected.value = true; };
+  eventSource.onopen = async () => {
+    if (subscribedJobId !== String(route.params.jobId)) return;
+    connected.value = true;
+    try {
+      // 先订阅再补齐快照，覆盖首次连接和断线重连期间的日志。
+      const snapshot = await loadLogs(subscribedJobId);
+      if (subscribedJobId === String(route.params.jobId)) {
+        logs.value = mergeJobLogs(normalizeLogs(snapshot), logs.value);
+      }
+    } catch (error) {
+      if (subscribedJobId === String(route.params.jobId)) {
+        errorMessage.value = safeErrorMessage(error, '日志补齐失败，请刷新重试。');
+      }
+    }
+  };
   ['job.status', 'step.status', 'node.status', 'log'].forEach((type) => eventSource.addEventListener(
     type, (event) => handleEvent(type, event, subscribedJobId)
   ));
@@ -218,6 +237,18 @@ async function handleEvent(type, event, subscribedJobId) {
   if (type === 'job.status' && isTerminalJob(payload.status)) { connected.value = false; disconnect(); await loadSnapshot(false); }
 }
 function appendEventLog(type, payload) {
+  if (type === 'log') {
+    const entries = Array.isArray(payload.entries) ? payload.entries : [payload];
+    const additions = entries.filter((entry) => entry?.message).map((entry) => ({
+      ...entry,
+      id: entry.id || `event-${++logId}`,
+      created_at: entry.created_at || new Date().toISOString(),
+      stage_id: Number(entry.stage_id || entry.step_id) || '',
+      node_id: Number(entry.node_id) || ''
+    }));
+    logs.value = mergeJobLogs(logs.value, additions);
+    return;
+  }
   if (!payload.message && type !== 'job.status') return;
   const activeStageId = stages.value.find((stage) => stage.status === 'running')?.id || '';
   logs.value.push({ id: `event-${++logId}`, created_at: new Date().toISOString(), message: safeErrorMessage({ message: payload.message || `任务状态：${jobStatusLabel(payload.status)}` }), stage_id: Number(payload.step_id) || activeStageId, node_id: Number(payload.node_id) || '', hostname: payload.hostname || '' });

@@ -19,7 +19,7 @@ class AuthorizedKeysServiceTest {
     void usesAnIdempotentQuotedAuthorizedKeysCommand() throws Exception {
         SshService ssh = mock(SshService.class);
         SshSession session = mock(SshSession.class);
-        when(ssh.execute(eq(session), any(), any(Duration.class)))
+        when(ssh.executeAsLogin(eq(session), any(), any(Duration.class)))
                 .thenReturn(new SshCommandResult(0, "", ""));
         AuthorizedKeysService service = new AuthorizedKeysService(ssh);
         String publicKey = "ssh-ed25519 AAAA'test kubefoundry";
@@ -28,7 +28,7 @@ class AuthorizedKeysServiceTest {
         service.install(session, publicKey);
 
         ArgumentCaptor<String> commands = ArgumentCaptor.forClass(String.class);
-        verify(ssh, times(2)).execute(eq(session), commands.capture(), any(Duration.class));
+        verify(ssh, times(2)).executeAsLogin(eq(session), commands.capture(), any(Duration.class));
         assertThat(commands.getAllValues()).containsOnly(commands.getValue());
         assertThat(commands.getValue())
                 .contains("grep -qxF --", "||", "printf '%s\\n'", "'\"'\"'")

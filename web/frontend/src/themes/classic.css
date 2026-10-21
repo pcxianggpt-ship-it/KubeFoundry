@@ -44,7 +44,7 @@
 html:where([data-kf-theme="classic"]),
 :where([data-kf-theme="classic"]) body,
 :where([data-kf-theme="classic"]) #app {
-  min-width: 320px;
+  min-width: min(320px, 100%);
   min-height: 100%;
   margin: 0;
 }

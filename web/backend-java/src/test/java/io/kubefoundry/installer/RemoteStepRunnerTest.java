@@ -4,6 +4,9 @@ import io.kubefoundry.cluster.Cluster;
 import io.kubefoundry.cluster.Node;
 import io.kubefoundry.cluster.RedisPasswordService;
 import io.kubefoundry.job.JobService;
+import io.kubefoundry.job.JobLogService;
+import io.kubefoundry.job.JobStep;
+import io.kubefoundry.job.EventService;
 import io.kubefoundry.ssh.SshClientFactory;
 import io.kubefoundry.ssh.SshConnectionSpec;
 import io.kubefoundry.ssh.SshService;
@@ -37,6 +40,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 
 class RemoteStepRunnerTest {
 
@@ -51,12 +57,14 @@ class RemoteStepRunnerTest {
     KeyPair clientKey;
     Cluster cluster;
     Node node;
+    java.util.concurrent.CountDownLatch releaseLive;
 
     @BeforeEach
     void startServer() throws Exception {
         remoteRoot = Files.createDirectory(temporaryDirectory.resolve("remote"));
         commands = new CopyOnWriteArrayList<>();
         verificationCalls = new ConcurrentHashMap<>();
+        releaseLive = new java.util.concurrent.CountDownLatch(1);
         server = SshServer.setUpDefaultServer();
         server.setPort(0);
         KeyPairProvider hostKeys = new SimpleGeneratorHostKeyProvider(
@@ -390,6 +398,61 @@ class RemoteStepRunnerTest {
     }
 
     @Test
+    void persistsAndPublishesRedactedProgressBeforeExitWithoutFinalOverwrite() throws Exception {
+        JobService jobs = mock(JobService.class);
+        EventService events = mock(EventService.class);
+        JobStep metadata = mock(JobStep.class);
+        when(jobs.listSteps(9L)).thenReturn(List.of(metadata));
+        when(metadata.getId()).thenReturn(12L);
+        when(metadata.getStepKey()).thenReturn("live-output");
+        when(metadata.getName()).thenReturn("探测");
+        ReflectionTestUtils.setField(node, "id", 30L);
+        var progress = new java.util.concurrent.CountDownLatch(1);
+        List<JobLogService.LogEntry> records = new CopyOnWriteArrayList<>();
+        doAnswer(call -> {
+            Map<String, Object> payload = call.getArgument(1);
+            @SuppressWarnings("unchecked") List<JobLogService.LogEntry> batch =
+                    (List<JobLogService.LogEntry>) payload.get("entries");
+            records.addAll(batch);
+            progress.countDown();
+            return null;
+        }).when(events).publishLog(eq(9L), anyMap());
+        JobLogService logs = new JobLogService(jobs, temporaryDirectory.resolve("data").toString(), events);
+        RemoteStepRunner runner = runner();
+        ReflectionTestUtils.setField(runner, "jobLogs", logs);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var future = executor.submit(() -> runner.runCommandCapture(9, cluster, node,
+                    "live-output", "printf live-output", Duration.ofSeconds(5)));
+            assertThat(progress.await(3, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(future.isDone()).isFalse();
+            Path path = temporaryDirectory.resolve("data/jobs/9/logs/live-output/cp-a.log");
+            assertThat(Files.readString(path)).contains("中文进度\n").doesNotContain("hidden-value");
+            releaseLive.countDown();
+            assertThat(future.get(3, java.util.concurrent.TimeUnit.SECONDS).exitCode()).isZero();
+            assertThat(Files.readString(path)).isEqualTo("中文进度\npassword=[REDACTED]\n错误尾部\n");
+            assertThat(records).extracting(JobLogService.LogEntry::message)
+                    .containsExactly("中文进度", "password=[REDACTED]", "错误尾部");
+            assertThat(records).allMatch(record -> record.stepId() == 12 && record.nodeId() == 30);
+            assertThat(records).extracting(JobLogService.LogEntry::id).doesNotHaveDuplicates();
+        } finally { releaseLive.countDown(); executor.shutdownNow(); logs.close(); }
+    }
+
+    @Test
+    void timeoutKeepsProgressAndFinalUnterminatedStderrInExecutionEvidence() throws Exception {
+        try {
+            var result = runner().runCommandCapture(9, cluster, node, "live-output",
+                    "printf live-output", Duration.ofMillis(400));
+            assertThat(result.exitCode()).isNotZero();
+            assertThat(Files.readString(Path.of(result.logPath())))
+                    .contains("中文进度\n", "password=[REDACTED]\n", "错误尾部\n", "超时")
+                    .doesNotContain("hidden-value");
+            assertThat(Files.readString(temporaryDirectory.resolve("data/jobs/9/evidence/live-output/cp-a/execution.log")))
+                    .isEqualTo(Files.readString(Path.of(result.logPath())));
+        } finally { releaseLive.countDown(); }
+    }
+
+    @Test
     void uploadsDirectoryResourceTreeAndThenExecutesStep() throws Exception {
         Path directory = Files.createDirectory(temporaryDirectory.resolve("payload"));
         Files.createDirectories(directory.resolve("bin/tools"));
@@ -651,7 +714,17 @@ class RemoteStepRunnerTest {
         public void run() {
             commands.add(getCommand());
             try {
-                if (getCommand().contains("mkdir -p")) {
+                if (getCommand().contains("printf live-output")) {
+                    getOutputStream().write("中文进度\npass".getBytes(StandardCharsets.UTF_8));
+                    getOutputStream().flush();
+                    Thread.sleep(30);
+                    getOutputStream().write("word=hidden-value\n".getBytes(StandardCharsets.UTF_8));
+                    getOutputStream().flush();
+                    getErrorStream().write("错误尾部".getBytes(StandardCharsets.UTF_8));
+                    getErrorStream().flush();
+                    releaseLive.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                    onExit(0);
+                } else if (getCommand().contains("mkdir -p")) {
                     Files.createDirectories(remoteRoot.resolve("tmp/kubefoundry/")
                             .resolve(getCommand().contains("/42/") ? "42" :
                                     getCommand().contains("/7/") ? "7" : "8"));
@@ -716,6 +789,9 @@ class RemoteStepRunnerTest {
                 }
             } catch (IOException exception) {
                 onExit(1, exception.getMessage());
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                onExit(1, "interrupted");
             }
         }
     }

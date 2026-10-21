@@ -1,7 +1,7 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { createMemoryHistory } from 'vue-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PrecheckView from './PrecheckView.vue';
 import InstallConfirmView from './InstallConfirmView.vue';
@@ -43,6 +43,8 @@ vi.mock('../api/client', () => ({
   startInstall: vi.fn(),
   startPrecheck: vi.fn()
 }));
+enableAutoUnmount(afterEach);
+afterEach(() => vi.unstubAllGlobals());
 
 class FakeEventSource {
   static instances = [];
@@ -108,16 +110,17 @@ describe('安装流程', () => {
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
   });
 
-  it('安装概览在集群锁定时提供重置入口', async () => {
+  it('安装概览引导已安装集群进入独立维护模块', async () => {
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'installed', configuration_locked: true });
     listJobs.mockResolvedValue({ items: [] });
     const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
 
     expect(wrapper.get('[data-testid="start-install-from-overview"]').attributes('disabled')).toBeDefined();
-    await wrapper.get('[data-testid="reset-cluster-from-overview"]').trigger('click');
+    expect(wrapper.find('[data-testid="reset-cluster-from-overview"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="cluster-recovery-from-overview"]').trigger('click');
     await flushPromises();
 
-    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/reset');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/42');
   });
 
   it('初次安装失败但配置仍锁定时提供重置入口', async () => {
@@ -125,11 +128,10 @@ describe('安装流程', () => {
     listJobs.mockResolvedValue({ items: [{ id: 88, cluster_id: 42, job_type: 'install', status: 'failed' }] });
     const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
 
-    expect(wrapper.get('[data-testid="reset-cluster-from-overview"]').attributes('disabled')).toBeUndefined();
-    await wrapper.get('[data-testid="reset-cluster-from-overview"]').trigger('click');
+    await wrapper.get('[data-testid="cluster-recovery-from-overview"]').trigger('click');
     await flushPromises();
 
-    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/reset');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/42');
   });
 
   it('存量集群可从安装概览启动组件补装任务', async () => {
@@ -143,6 +145,44 @@ describe('安装流程', () => {
 
     expect(startComponentInstall).toHaveBeenCalledWith('42');
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/jobs/123');
+  });
+
+  it.each(['pending', 'running'])('节点测试 %s 时安装概览禁止基础安装和组件补装', async status => {
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'installed', configuration_locked: true });
+    listJobs.mockResolvedValue({ items: [{ id: 124, cluster_id: 42, job_type: 'node_test', status }] });
+    const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
+    expect(wrapper.get('[data-testid="start-install-from-overview"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="start-component-install"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('.inline-state').text()).toContain('节点测试正在执行');
+    expect(wrapper.get('.inline-state a').attributes('href')).toBe('/cluster-install/42/jobs/124');
+    await wrapper.get('[data-testid="start-component-install"]').trigger('click');
+    expect(startComponentInstall).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.name).toBe('install-overview');
+  });
+
+  it.each([
+    ['install', '返回安装概览', '/cluster-install/42/overview', '集群安装', '/cluster-install'],
+    ['component_install', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
+    ['component_uninstall', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
+    ['component_reinstall', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
+    ['reset', '返回恢复及重置', '/cluster-recovery/42', '集群恢复及重置', '/cluster-recovery'],
+    ['restore', '返回恢复及重置', '/cluster-recovery/42', '集群恢复及重置', '/cluster-recovery']
+  ])('%s 任务提供对应模块的返回入口', async (jobType, backLabel, backPath, breadcrumbLabel, toolbarPath) => {
+    getJob.mockResolvedValue({ id: 125, cluster_id: 42, job_type: jobType, status: 'success' });
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    listNodes.mockResolvedValue({ items: [] });
+    const { router, wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/125');
+    expect(wrapper.get('.execution-breadcrumb a').text()).toBe(breadcrumbLabel);
+    expect(wrapper.get('.execution-breadcrumb a').attributes('href')).toBe(toolbarPath);
+    expect(wrapper.get('.execution-toolbar > a').attributes('href')).toBe(toolbarPath);
+    const back = wrapper.get('.execution-stage-footer .back-link');
+    expect(back.text()).toBe(backLabel);
+    expect(back.attributes('href')).toBe(backPath);
+    await back.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe(backPath);
   });
 
   it('确认页展示目标信息，只有点击开始安装才创建任务并跳转', async () => {
@@ -239,6 +279,61 @@ describe('安装流程', () => {
     await wrapper.get('[data-testid="refresh-job-snapshot"]').trigger('click');
     await flushPromises();
     expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  it('执行中接收批量日志并按步骤归属展示，快照重放不重复', async () => {
+    getJob.mockResolvedValue({ id: 106, cluster_id: 42, job_type: 'install', status: 'running' });
+    getCluster.mockResolvedValue({ id: 42, name: '调试集群' });
+    getJobSteps.mockResolvedValue({ items: [
+      { id: 10, name: '安装运行时', order: 1, status: 'running', nodes: [] },
+      { id: 20, name: '安装仓库', order: 2, status: 'pending', nodes: [] }
+    ] });
+    const first = { id: '106:runtime:1:0', stage_id: 10, node_id: 1, hostname: 'cp-1', message: '构建服务正在启动' };
+    getJobLogs.mockResolvedValue({ items: [first] });
+    const { wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/106');
+    FakeEventSource.instances[0].emit('log', { payload: { entries: [
+      first,
+      { id: '106:runtime:1:32', step_id: 10, node_id: 1, message: '服务已开始输出日志' },
+      { id: '106:registry:1:0', stage_id: 20, node_id: 1, message: '仓库的独立日志' }
+    ] } });
+    await flushPromises();
+    const viewer = wrapper.get('.live-log-viewer');
+    expect(viewer.text().match(/构建服务正在启动/g)).toHaveLength(1);
+    expect(viewer.text()).toContain('服务已开始输出日志');
+    expect(viewer.text()).not.toContain('仓库的独立日志');
+    wrapper.unmount();
+  });
+
+  it('首次订阅和重连补齐日志，保留快照读取期间的新输出', async () => {
+    getJob.mockResolvedValue({ id: 107, cluster_id: 42, job_type: 'install', status: 'running' });
+    getCluster.mockResolvedValue({ id: 42, name: '调试集群' });
+    getJobSteps.mockResolvedValue({ items: [{ id: 10, name: '安装运行时', order: 1, status: 'running', nodes: [] }] });
+    getJobLogs.mockResolvedValueOnce({ items: [] });
+    let finishSnapshot;
+    getJobLogs.mockImplementationOnce(() => new Promise((resolve) => { finishSnapshot = resolve; }));
+    const { wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/107');
+    const stream = FakeEventSource.instances[0];
+    const open = stream.onopen();
+    stream.emit('log', { payload: { entries: [
+      { id: '107:runtime:1:40', stage_id: 10, message: '快照请求期间的新输出' }
+    ] } });
+    finishSnapshot({ items: [{ id: '107:runtime:1:0', stage_id: 10, message: '首次订阅前的输出' }] });
+    await open;
+    await flushPromises();
+    expect(wrapper.get('.live-log-viewer').text()).toContain('首次订阅前的输出');
+    expect(wrapper.get('.live-log-viewer').text()).toContain('快照请求期间的新输出');
+
+    stream.onerror();
+    getJobLogs.mockResolvedValue({ items: [
+      { id: '107:runtime:1:40', stage_id: 10, message: '快照请求期间的新输出' },
+      { id: '107:runtime:1:80', stage_id: 10, message: '断线期间的输出' }
+    ] });
+    await stream.onopen();
+    await flushPromises();
+    expect(wrapper.get('.live-log-viewer').text()).toContain('断线期间的输出');
+    expect(wrapper.get('.live-log-viewer').text().match(/快照请求期间的新输出/g)).toHaveLength(1);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    wrapper.unmount();
   });
 
   it('安装失败时可以定位首个失败阶段和节点', async () => {
@@ -418,9 +513,11 @@ describe('安装流程', () => {
     await router.push('/cluster-install/42/jobs/104');
     await flushPromises();
     oldStream.emit('node.status', { payload: { node_id: 1, status: 'failed', message: '旧任务迟到事件' } });
+    oldStream.emit('log', { payload: { entries: [{ id: 'old-log', message: '旧任务迟到日志' }] } });
     await flushPromises();
 
     expect(wrapper.text()).not.toContain('旧任务迟到事件');
+    expect(wrapper.text()).not.toContain('旧任务迟到日志');
     expect(wrapper.text()).toContain('执行中');
   });
 

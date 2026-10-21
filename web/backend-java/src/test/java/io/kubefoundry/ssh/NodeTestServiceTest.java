@@ -121,6 +121,7 @@ class NodeTestServiceTest {
             reporter.report("password_connecting");
             reporter.report("key_installing");
             reporter.report("key_verifying");
+            reporter.report("privilege_verifying");
             return new NodeProbe("remote-node-a", "kylin", "V10", "arm64");
         }).when(runner).test(any(), any(), any(), any(), anyLong());
 
@@ -134,7 +135,29 @@ class NodeTestServiceTest {
         assertThat(stored.getOsVersion()).isEqualTo("V10");
         assertThat(stored.getArchitecture()).isEqualTo("arm64");
         assertThat(nodeStatuses(jobId)).containsExactly(
-                "running", "password_connecting", "key_installing", "key_verifying", "success");
+                "running", "password_connecting", "key_installing", "key_verifying", "privilege_verifying", "success");
+    }
+
+    @Test
+    void privilegeFailurePersistsItsPhaseAndCannotMarkNodeSuccessful() throws Exception {
+        Node node = createNode("installer-node", "10.0.0.10", "Login-Secret");
+        doAnswer(invocation -> {
+            NodeTestRunner.PhaseReporter reporter = invocation.getArgument(3);
+            reporter.report("password_connecting");
+            reporter.report("key_installing");
+            reporter.report("key_verifying");
+            reporter.report("privilege_verifying");
+            throw new SshPrivilegeException("免密 sudo 权限不足 Login-Secret");
+        }).when(runner).test(any(), any(), any(), any(), anyLong());
+        long jobId = service.startClusterTest(cluster.getId(), false);
+        assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
+        Node stored = nodes.findById(node.getId()).orElseThrow();
+        assertThat(stored.getNodeTestStatus()).isEqualTo("failed");
+        assertThat(stored.getNodeTestMessage()).contains("privilege_verifying", "root 执行权限", "***")
+                .doesNotContain("Login-Secret");
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("failed");
+        assertThat(nodeStatuses(jobId)).containsExactly("running", "password_connecting", "key_installing",
+                "key_verifying", "privilege_verifying", "failed");
     }
 
     @Test
@@ -409,6 +432,7 @@ class NodeTestServiceTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         MvcResult started = mvc.perform(get("/api/jobs/{jobId}/events", jobId))
                 .andExpect(request().asyncStarted()).andReturn();
+        started.getAsyncResult(5_000);
         String sseBody = mvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 

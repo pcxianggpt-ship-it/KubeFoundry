@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as client from './client';
 
@@ -18,10 +18,13 @@ const EXPECTED_EXPORTS = [
   'getSettings',
   'listClusters',
   'listComponents',
+  'listEtcdBackups',
   'listJobs',
   'listNodes',
+  'operateComponent',
   'rerunInstallJob',
   'resetCluster',
+  'restoreCluster',
   'resumeInstallJob',
   'startComponentInstall',
   'startInstall',
@@ -35,6 +38,7 @@ const EXPECTED_EXPORTS = [
 ];
 
 describe('Java Web API 客户端契约', () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', {
       status: 200,
@@ -68,6 +72,9 @@ describe('Java Web API 客户端契约', () => {
     await client.startNodeTest(7);
     await client.startInstall(7);
     await client.startComponentInstall(7);
+    await client.operateComponent(7, 'redis_sentinel', 'reinstall', { confirmation: 'redis_sentinel', clear_data: true });
+    await client.listEtcdBackups(7);
+    await client.restoreCluster(7, { acknowledged: true, backup_id: 'snapshot-1', confirmation_phrase: 'RESTORE contract' });
     await client.listJobs(7);
     await client.getInstallPlan(7);
     await client.getJob(11);
@@ -97,6 +104,9 @@ describe('Java Web API 客户端契约', () => {
       ['/api/clusters/7/node-test', 'POST'],
       ['/api/clusters/7/install', 'POST'],
       ['/api/clusters/7/components/install', 'POST'],
+      ['/api/clusters/7/components/redis_sentinel/reinstall', 'POST'],
+      ['/api/clusters/7/etcd-backups', 'GET'],
+      ['/api/clusters/7/restore', 'POST'],
       ['/api/jobs?cluster_id=7', 'GET'],
       ['/api/clusters/7/install-plan', 'GET'],
       ['/api/jobs/11', 'GET'],

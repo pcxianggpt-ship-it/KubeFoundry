@@ -45,6 +45,9 @@ class InstallerAdmissionIntegrationTest {
     @Autowired
     PlatformTransactionManager transactions;
 
+    @Autowired
+    ClusterRestoreSnapshotRepository restoreSnapshots;
+
     @MockBean
     JobExecutor executor;
 
@@ -110,6 +113,36 @@ class InstallerAdmissionIntegrationTest {
                 cluster.getId(), () -> jobService.submit(definition(cluster)));
 
         assertThat(replacementJobId).isNotEqualTo(interruptedJobId);
+    }
+
+    @Test
+    void restoreBlocksConfigurationAndNodeTestsAndRestartInterruptsPendingRestore() {
+        Cluster cluster = cluster("restore");
+        long restoreId = admission().submit(cluster.getId(), () -> jobService.submit(
+                new JobService.JobDefinition(cluster.getId(), "restore", definition(cluster).steps())));
+        restoreSnapshots.saveAndFlush(new ClusterRestoreSnapshot(
+                jobs.findById(restoreId).orElseThrow(), cluster, 70L, "{\"backup_sha256\":\"pinned\"}"));
+        assertThatThrownBy(() -> admission().requireNoActiveInstallerJob(cluster.getId()))
+                .isInstanceOf(ActiveInstallerJobException.class);
+        assertThatThrownBy(() -> admission().submitNodeTest(cluster.getId(), () -> 999L))
+                .isInstanceOf(ActiveInstallerJobException.class);
+        assertThat(jobService.recoverInterruptedJobs()).isEqualTo(1);
+        assertThat(jobs.findById(restoreId).orElseThrow().getStatus()).isEqualTo("interrupted");
+        assertThat(restoreSnapshots.findByJobId(restoreId).orElseThrow().getSnapshotJson())
+                .isEqualTo("{\"backup_sha256\":\"pinned\"}");
+        long replacement = admission().submit(cluster.getId(), () -> jobService.submit(definition(cluster)));
+        assertThat(replacement).isNotEqualTo(restoreId);
+    }
+
+    @Test
+    void componentLifecycleAndNodeTestsParticipateInTheSameDatabaseAdmissionLock() {
+        for (String type : List.of("node_test", "component_uninstall", "component_reinstall")) {
+            Cluster cluster = cluster(type);
+            admission().submit(cluster.getId(), () -> jobService.submit(new JobService.JobDefinition(
+                    cluster.getId(), type, definition(cluster).steps())));
+            assertThatThrownBy(() -> admission().submit(cluster.getId(), () -> 999L))
+                    .isInstanceOf(ActiveInstallerJobException.class);
+        }
     }
 
     private AdmissionResult submit(

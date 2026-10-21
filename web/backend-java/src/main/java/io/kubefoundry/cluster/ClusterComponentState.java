@@ -21,6 +21,8 @@ public class ClusterComponentState {
     public static final String INSTALLING = "installing";
     public static final String INSTALLED = "installed";
     public static final String FAILED = "failed";
+    public static final String UNINSTALLING = "uninstalling";
+    public static final String REINSTALLING = "reinstalling";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -44,6 +46,15 @@ public class ClusterComponentState {
 
     @Column(name = "last_error_code", length = 128)
     private String lastErrorCode;
+
+    @Column(name = "previous_status", length = 32)
+    private String previousStatus;
+
+    @Column(name = "previous_job_id")
+    private Long previousJobId;
+
+    @Column(name = "previous_error_code", length = 128)
+    private String previousErrorCode;
 
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -74,12 +85,22 @@ public class ClusterComponentState {
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 
     public void markInstalling(Long jobId) {
-        status = INSTALLING;
+        markRunning(INSTALLING, jobId);
+    }
+
+    public void markRunning(String operationStatus, Long jobId) {
+        previousStatus = status;
+        previousJobId = lastJobId;
+        previousErrorCode = lastErrorCode;
+        status = operationStatus;
         lastJobId = jobId;
         lastErrorCode = null;
     }
 
     public void markInstalled(String version, Long jobId) {
+        previousStatus = null;
+        previousJobId = null;
+        previousErrorCode = null;
         status = INSTALLED;
         installedVersion = normalizeOptional(version);
         lastJobId = jobId;
@@ -87,16 +108,37 @@ public class ClusterComponentState {
     }
 
     public void markFailed(String errorCode, Long jobId) {
+        previousStatus = null;
+        previousJobId = null;
+        previousErrorCode = null;
         status = FAILED;
         lastJobId = jobId;
         lastErrorCode = normalizeOptional(errorCode);
     }
 
     public void reset() {
+        previousStatus = null;
+        previousJobId = null;
+        previousErrorCode = null;
         status = NOT_INSTALLED;
         installedVersion = null;
         lastJobId = null;
         lastErrorCode = null;
+    }
+
+    public void markUninstalled(Long jobId) {
+        reset();
+        lastJobId = jobId;
+    }
+
+    /** 未执行组件操作时，恢复准入前的状态和关联任务。 */
+    public void restoreBeforeOperation() {
+        status = previousStatus == null ? NOT_INSTALLED : previousStatus;
+        lastJobId = previousJobId;
+        lastErrorCode = previousErrorCode;
+        previousStatus = null;
+        previousJobId = null;
+        previousErrorCode = null;
     }
 
     private static String normalizeOptional(String value) {

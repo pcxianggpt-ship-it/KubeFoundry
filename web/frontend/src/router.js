@@ -4,10 +4,12 @@ import AppShell from './layouts/AppShell.vue';
 import ClusterListView from './views/ClusterListView.vue';
 import ClusterWorkspaceView from './views/ClusterWorkspaceView.vue';
 import InstallOverviewView from './views/InstallOverviewView.vue';
+import ComponentManagementView from './views/ComponentManagementView.vue';
 import InstallConfirmView from './views/InstallConfirmView.vue';
 import JobExecutionView from './views/JobExecutionView.vue';
 import PrecheckView from './views/PrecheckView.vue';
 import ResetConfirmView from './views/ResetConfirmView.vue';
+import ClusterRecoveryView from './views/ClusterRecoveryView.vue';
 
 const STAGE_PATTERN = 'cluster-info|nodes|components|precheck';
 
@@ -47,6 +49,11 @@ export const routes = [
         component: InstallOverviewView
       },
       {
+        path: 'cluster-install/:clusterId/components',
+        name: 'component-management',
+        component: ComponentManagementView
+      },
+      {
         path: 'cluster-install/:clusterId/precheck',
         name: 'install-precheck',
         component: PrecheckView,
@@ -59,8 +66,28 @@ export const routes = [
       },
       {
         path: 'cluster-install/:clusterId/reset',
+        redirect: (to) => ({ name: 'reset-confirm', params: { clusterId: to.params.clusterId } })
+      },
+      {
+        path: 'cluster-recovery',
+        name: 'cluster-recovery-list',
+        component: ClusterListView,
+        props: { mode: 'recovery' }
+      },
+      {
+        path: 'cluster-recovery/:clusterId',
+        name: 'recovery-overview',
+        component: ClusterRecoveryView
+      },
+      {
+        path: 'cluster-recovery/:clusterId/reset',
         name: 'reset-confirm',
         component: ResetConfirmView
+      },
+      {
+        path: 'cluster-recovery/:clusterId/jobs/:jobId',
+        name: 'recovery-job-execution',
+        component: JobExecutionView
       },
       {
         path: 'cluster-install/:clusterId/jobs/:jobId',

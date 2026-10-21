@@ -41,6 +41,25 @@ trap 'rm -rf -- "${work_dir}"' EXIT
 tenant_dir="${work_dir}/tenant"
 mkdir -p "${tenant_dir}"
 cp -a "${resource_dir}/." "${tenant_dir}/"
+# 已保留的 Tenant 凭据可能已由用户轮换，重装不能用介质中的旧值覆盖。
+# 仅查询归属和键是否存在，不读取、回显或复制 Secret 内容。
+existing_secret=$(kubectl get secret kubemate-minio-env --namespace kubemate-system \
+    --ignore-not-found -o go-template='{{.metadata.name}}|{{index .metadata.labels "app.kubernetes.io/managed-by"}}|{{index .metadata.labels "kubefoundry.io/component-group"}}|{{if index .data "config.env"}}present{{end}}') || {
+    log_error "无法核对已有 MinIO Tenant Secret，禁止覆盖凭据"
+    exit 1
+}
+if [ -n "${existing_secret}" ]; then
+    [ "${existing_secret}" = "kubemate-minio-env|kubefoundry|${KF_COMPONENT_GROUP_KEY:-storage_observability}|present" ] || {
+        log_error "已有 MinIO Tenant Secret 归属或配置键不匹配，禁止覆盖凭据"
+        exit 1
+    }
+    awk '
+        /^secretGenerator:/ { skip=1; next }
+        skip && /^[^[:space:]#]/ { skip=0 }
+        !skip { print }
+    ' "${tenant_dir}/kustomization.yaml" > "${tenant_dir}/kustomization.preserved.yaml"
+    mv -- "${tenant_dir}/kustomization.preserved.yaml" "${tenant_dir}/kustomization.yaml"
+fi
 cat >> "${tenant_dir}/kustomization.yaml" <<'EOF'
 
 patches:

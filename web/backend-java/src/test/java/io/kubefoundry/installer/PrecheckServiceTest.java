@@ -111,12 +111,14 @@ class PrecheckServiceTest {
     }
 
     @Test
-    void nonRootAndSwapAreWarningsButDoNotFailPrecheckJob() throws Exception {
+    void nonRootWithVerifiedSudoPassesWhileSwapRemainsWarning() throws Exception {
         when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
                 eq("web-precheck-node-env"), any(), any()))
                 .thenReturn(new RemoteStepRunner.CommandOutcome(
                         0, healthyOutput("""
-                                __KF__USER=1000
+                                __KF__USER=0
+                                __KF__LOGIN_USER=1000
+                                __KF__PRIVILEGE_MODE=sudo
                                 __KF__SWAP=512
                                 """), "", "logs/cp-a.log"));
 
@@ -128,11 +130,33 @@ class PrecheckServiceTest {
                 .filteredOn(result -> "cp-a".equals(result.getNode().getHostname())
                         && List.of("user", "swap").contains(result.getCheckKey()))
                 .extracting(PrecheckResult::getStatus)
-                .containsExactly("warning", "warning");
+                .containsExactly("pass", "warning");
         assertThat(events.findTop100ByJobIdAndIdGreaterThanOrderById(jobId, 0))
                 .filteredOn(event -> "precheck.result".equals(event.getType()))
                 .extracting(JobEvent::getPayload)
                 .anySatisfy(payload -> assertThat(payload).containsEntry("check_key", "user"));
+    }
+
+    @Test
+    void reportsWorkDirectoryFailuresSeparatelyFromSshAndSudo() throws Exception {
+        when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
+                eq("web-precheck-node-env"), any(), any()))
+                .thenReturn(new RemoteStepRunner.CommandOutcome(0, healthyOutput("""
+                        __KF__WORK_PATH=fail
+                        __KF__WORK_PATH_DETAIL=KF_FILE_ERROR: /home/app: 属主 UID=1002，不属于当前登录账号
+                        """), "", "logs/path-check.log"));
+        long jobId = service.start(cluster.getId());
+        assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("failed");
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .filteredOn(result -> "work_path".equals(result.getCheckKey()))
+                .allSatisfy(result -> {
+                    assertThat(result.getStatus()).isEqualTo("fail");
+                    assertThat(result.getDetail()).contains("/home/app", "UID=1002");
+                });
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .filteredOn(result -> List.of("ssh", "user").contains(result.getCheckKey()))
+                .allSatisfy(result -> assertThat(result.getStatus()).isEqualTo("pass"));
     }
 
     @Test
@@ -162,6 +186,26 @@ class PrecheckServiceTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> installs.start(cluster.getId(), List.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("stale");
+    }
+
+    @Test
+    void rejectsUnverifiedOrNonRootExecutionAsAnError() throws Exception {
+        when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
+                eq("web-precheck-node-env"), any(), any()))
+                .thenReturn(new RemoteStepRunner.CommandOutcome(0, healthyOutput("""
+                        __KF__USER=1000
+                        __KF__LOGIN_USER=1000
+                        __KF__PRIVILEGE_MODE=unverified
+                        """), "", "logs/cp-a.log"));
+        long jobId = service.start(cluster.getId());
+        assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("failed");
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .filteredOn(result -> "user".equals(result.getCheckKey()))
+                .allSatisfy(result -> {
+                    assertThat(result.getSeverity()).isEqualTo("error");
+                    assertThat(result.getStatus()).isEqualTo("fail");
+                });
     }
 
     @Test
@@ -266,6 +310,9 @@ class PrecheckServiceTest {
     private static String healthyOutput(String overrides) {
         return """
                 __KF__USER=0
+                __KF__LOGIN_USER=0
+                __KF__PRIVILEGE_MODE=root
+                __KF__WORK_PATH=pass
                 __KF__OS=Kylin Linux Advanced Server V10
                 __KF__OS_RELEASE__ID="kylin"
                 __KF__OS_RELEASE__VERSION_ID="V10"

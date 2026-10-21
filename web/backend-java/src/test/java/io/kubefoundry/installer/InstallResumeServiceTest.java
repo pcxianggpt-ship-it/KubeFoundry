@@ -27,6 +27,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -174,8 +176,9 @@ class InstallResumeServiceTest {
         assertThat(jobs.count()).isEqualTo(before);
     }
 
-    @Test
-    void resumesFailedComponentInstallWithTheOriginalComponentPlan() {
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void resumesFailedComponentInstallWithTheOriginalComponentPlan(boolean historical) throws Exception {
         Cluster cluster = preparedCluster("component", true);
         cluster.markInstallationStarted();
         cluster.markInstallationFinished(true);
@@ -186,10 +189,27 @@ class InstallResumeServiceTest {
         clusters.saveAndFlush(cluster);
 
         long sourceJobId = componentInstalls.start(cluster.getId());
+        JobStep readiness = jobService.listSteps(sourceJobId).get(0);
+        assertThat(readiness.getStepKey()).isEqualTo("require-component-cluster-ready");
+        if (historical) {
+            // v0.3.2 来源任务没有新加的就绪步骤，重建仍须保持原步骤契约。
+            jdbc.update("delete from job_step_nodes where job_step_id = ?", readiness.getId());
+            steps.deleteById(readiness.getId());
+            steps.flush();
+            jdbc.update("update job_steps set step_order = step_order - 1 where job_id = ?", sourceJobId);
+        } else {
+            readiness.markSuccess();
+            steps.saveAndFlush(readiness);
+            for (JobStepNode node : jobService.listStepNodes(readiness.getId())) {
+                node.complete(JobService.NodeOutcome.successful());
+                stepNodes.saveAndFlush(node);
+            }
+        }
         Job source = jobs.findById(sourceJobId).orElseThrow();
         source.markFailed();
         jobs.saveAndFlush(source);
         componentStates.complete(source, false);
+        executeSubmittedJobs();
 
         long resumedJobId = resumes.resume(cluster.getId(), sourceJobId);
 
@@ -197,6 +217,12 @@ class InstallResumeServiceTest {
         assertThat(resumed.getType()).isEqualTo(ComponentInstallationStateService.JOB_TYPE);
         assertThat(resumed.getSourceJob().getId()).isEqualTo(sourceJobId);
         assertThat(resumed.getRunMode()).isEqualTo("resume");
+        assertThat(jobService.listSteps(resumedJobId).stream().map(JobStep::getStepKey).toList())
+                .isEqualTo(jobService.listSteps(sourceJobId).stream().map(JobStep::getStepKey).toList());
+        if (!historical) {
+            verify(runner, atLeastOnce()).run(eq(resumedJobId), any(), anyList(), any(),
+                    argThat(step -> "require-component-cluster-ready".equals(step.key())), any(RuntimeSettings.class));
+        }
         assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "traefik").orElseThrow()
                 .getLastJobId()).isEqualTo(resumedJobId);
     }

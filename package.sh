@@ -8,7 +8,7 @@ unset KF_PACKAGE_BASH_REEXEC
 
 #===============================================================================
 # 脚本名称：package.sh
-# 功能：构建 KubeFoundry v0.3.2 Java 双架构离线部署包
+# 功能：构建 KubeFoundry v0.3.3 Java 双架构离线部署包
 # 作者：KubeFoundry Team
 # 版本：2.0.0
 #===============================================================================
@@ -31,14 +31,14 @@ log_error() { printf '[ERROR] %s\n' "$*" >&2; }
 
 show_usage() {
     cat <<'EOF'
-KubeFoundry v0.3.2 Java 离线包构建脚本
+KubeFoundry v0.3.3 Java 离线包构建脚本
 
 用法:
   KF_TARGET_ARCH=x86_64 bash package.sh
   KF_TARGET_ARCH=aarch64 bash package.sh
 
 输出:
-  dist/kubefoundry-web-v0.3.2-{x86_64|aarch64}.tar.gz
+  dist/kubefoundry-web-v0.3.3-{x86_64|aarch64}.tar.gz
 
 说明:
   使用 JDK 17 构建；交叉构建时通过 KF_TARGET_JDK_HOME 提供真实目标架构 JDK。
@@ -76,7 +76,13 @@ check_environment() {
     for name in tar sha256sum; do
         command -v "${name}" >/dev/null 2>&1 || { log_error "缺少命令: ${name}"; return 1; }
     done
-    for path in web/backend-java/pom.xml web/frontend/package.json deploy.sh scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh scripts/lib/phase3.sh scripts/lib/managed_config.sh scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh scripts/acceptance/v032-cluster-readiness.sh scripts/acceptance/redis-sentinel-failover.sh scripts/build/build-jre.sh tools/helm-amd tools/helm-arm; do
+    for path in web/backend-java/pom.xml web/frontend/package.json deploy.sh scripts/run-step.sh \
+        scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh \
+        scripts/lib/logger.sh scripts/lib/phase3.sh scripts/lib/managed_config.sh \
+        scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh \
+        scripts/acceptance/v032-cluster-readiness.sh scripts/acceptance/redis-sentinel-failover.sh \
+        scripts/build/build-jre.sh tools/helm-amd tools/helm-arm tools/yq_linux_amd64 tools/yq_linux_arm64 \
+        tools/etcdutl-amd64 tools/etcdutl-arm64 tools/etcd-LICENSE; do
         [ -e "${PROJECT_ROOT}/${path}" ] || { log_error "项目文件缺失: ${path}"; return 1; }
     done
 }
@@ -86,12 +92,12 @@ build_application() {
     mkdir -p "${release_dir}/app" "${release_dir}/web"
     if [ "${TEST_MODE}" = "1" ]; then
         printf 'test jar\n' > "${release_dir}/app/kubefoundry.jar"
-        printf '<!doctype html><html><body>KubeFoundry v0.3.2</body></html>\n' > "${release_dir}/web/index.html"
+        printf '<!doctype html><html><body>KubeFoundry v0.3.3</body></html>\n' > "${release_dir}/web/index.html"
         return
     fi
 
     if [ "${USE_PREBUILT}" = "1" ]; then
-        local jar="${PROJECT_ROOT}/web/backend-java/target/kubefoundry-backend-0.3.2.jar"
+        local jar="${PROJECT_ROOT}/web/backend-java/target/kubefoundry-backend-0.3.3.jar"
         local web="${PROJECT_ROOT}/web/frontend/dist"
         [ -f "${jar}" ] || { log_error "预构建 JAR 不存在: ${jar}"; return 1; }
         [ -f "${web}/index.html" ] || { log_error "预构建前端不存在: ${web}/index.html"; return 1; }
@@ -142,21 +148,30 @@ build_application() {
         tar -xf -
     )
     (cd "${frontend_build_dir}" && npm "${npm_ci_args[@]}" && npm test && npm run build)
-    cp "${backend_build_dir}/target/kubefoundry-backend-0.3.2.jar" \
+    cp "${backend_build_dir}/target/kubefoundry-backend-0.3.3.jar" \
         "${release_dir}/app/kubefoundry.jar"
     cp -a "${frontend_build_dir}/dist/." "${release_dir}/web/"
 }
 
-copy_helm_media() {
+copy_offline_tools() {
     local release_dir="$1"
     mkdir -p "${release_dir}/tools"
     if [ "${TEST_MODE}" = "1" ]; then
         printf '%s\n' 'test helm amd64' > "${release_dir}/tools/helm-amd"
         printf '%s\n' 'test helm arm64' > "${release_dir}/tools/helm-arm"
+        printf '%s\n' 'test etcdutl amd64' > "${release_dir}/tools/etcdutl-amd64"
+        printf '%s\n' 'test etcdutl arm64' > "${release_dir}/tools/etcdutl-arm64"
+        printf '%s\n' 'test yq amd64' > "${release_dir}/tools/yq_linux_amd64"
+        printf '%s\n' 'test yq arm64' > "${release_dir}/tools/yq_linux_arm64"
     else
         cp "${PROJECT_ROOT}/tools/helm-amd" "${PROJECT_ROOT}/tools/helm-arm" "${release_dir}/tools/"
+        cp "${PROJECT_ROOT}/tools/etcdutl-amd64" "${PROJECT_ROOT}/tools/etcdutl-arm64" "${release_dir}/tools/"
+        cp "${PROJECT_ROOT}/tools/yq_linux_amd64" "${PROJECT_ROOT}/tools/yq_linux_arm64" "${release_dir}/tools/"
     fi
     chmod 0755 "${release_dir}/tools/helm-amd" "${release_dir}/tools/helm-arm"
+    chmod 0755 "${release_dir}/tools/etcdutl-amd64" "${release_dir}/tools/etcdutl-arm64"
+    chmod 0755 "${release_dir}/tools/yq_linux_amd64" "${release_dir}/tools/yq_linux_arm64"
+    cp "${PROJECT_ROOT}/tools/etcd-LICENSE" "${release_dir}/tools/"
 }
 
 build_runtime() {
@@ -179,11 +194,11 @@ create_archive() {
 
     build_application "${release_dir}"
     build_runtime "${release_dir}"
-    copy_helm_media "${release_dir}"
+    copy_offline_tools "${release_dir}"
     cp -a "${PROJECT_ROOT}/scripts/steps" "${release_dir}/scripts/steps"
     mkdir -p "${release_dir}/scripts/lib"
-    cp "${PROJECT_ROOT}/scripts/lib/phase3.sh" "${release_dir}/scripts/lib/phase3.sh"
-    cp "${PROJECT_ROOT}/scripts/lib/managed_config.sh" "${release_dir}/scripts/lib/managed_config.sh"
+    cp "${PROJECT_ROOT}"/scripts/lib/*.sh "${release_dir}/scripts/lib/"
+    cp "${PROJECT_ROOT}/scripts/run-step.sh" "${release_dir}/scripts/run-step.sh"
     cp -a "${PROJECT_ROOT}/scripts/verify" "${release_dir}/scripts/verify"
     cp -a "${PROJECT_ROOT}/scripts/acceptance" "${release_dir}/scripts/acceptance"
     cp -a "${PROJECT_ROOT}/templates" "${release_dir}/templates"
@@ -206,7 +221,7 @@ main() {
     check_environment
     local version
     version="$(read_version)"
-    [ "${version}" = "0.3.2" ] || { log_error "后端版本必须为 0.3.2，实际为 ${version:-未知}"; return 1; }
+    [ "${version}" = "0.3.3" ] || { log_error "后端版本必须为 0.3.3，实际为 ${version:-未知}"; return 1; }
     STAGING_ROOT="$(mktemp -d)"
     create_archive "${version}"
 }

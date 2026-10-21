@@ -88,6 +88,15 @@ public class InstallResumeService {
         InstallPlan generated = "install".equals(source.getType())
                 ? assembler.forNewCluster(snapshot)
                 : assembler.forExistingCluster(snapshot, componentGroups);
+        // 新任务保持来源步骤契约；旧版本不含就绪步骤的历史任务仍按原计划重建。
+        if (ComponentInstallationStateService.JOB_TYPE.equals(source.getType())
+                && jobs.listSteps(sourceJobId).stream()
+                        .anyMatch(step -> "require-component-cluster-ready".equals(step.getStepKey()))) {
+            List<InstallStep> guarded = new ArrayList<>();
+            guarded.add(ComponentInstallService.readinessStep(media.projectRoot()));
+            guarded.addAll(generated.steps());
+            generated = new InstallPlan(guarded);
+        }
         InstallPlan plan = media.applySnapshotChecksums(generated, snapshot);
         List<JobService.StepDefinition> definitions = definitions(
                 cluster, configuredNodes, snapshot, plan,
@@ -160,7 +169,8 @@ public class InstallResumeService {
         List<JobService.StepDefinition> reused = new ArrayList<>();
         for (JobService.StepDefinition step : definitions) {
             List<JobService.NodeOperation> operations = step.nodes().stream().map(operation ->
-                    Boolean.TRUE.equals(latestOutcomes.get(
+                    !"require-component-cluster-ready".equals(step.stepKey())
+                            && Boolean.TRUE.equals(latestOutcomes.get(
                             new StepNodeKey(step.stepKey(), operation.nodeId())))
                             ? JobService.NodeOperation.withOutcome(operation.nodeId(),
                                     ignored -> JobService.NodeOutcome.resumed())

@@ -104,7 +104,9 @@ public class ClusterComponentService {
             ClusterComponentState state = states.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
             ClusterComponent old = components.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
             if (state != null && (ClusterComponentState.INSTALLED.equals(state.getStatus())
-                    || ClusterComponentState.INSTALLING.equals(state.getStatus()))
+                    || ClusterComponentState.INSTALLING.equals(state.getStatus())
+                    || ClusterComponentState.UNINSTALLING.equals(state.getStatus())
+                    || ClusterComponentState.REINSTALLING.equals(state.getStatus()))
                     && (old == null || old.isEnabled() != group.enabled()
                     || !parseConfig(old.getConfigJson()).equals(parseConfig(config)))) {
                 throw new ComponentConfigurationException("COMPONENT_GROUP_READ_ONLY",

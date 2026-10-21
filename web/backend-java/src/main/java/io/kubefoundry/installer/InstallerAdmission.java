@@ -12,7 +12,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class InstallerAdmission {
 
     private static final List<String> INSTALLER_TYPES = List.of(
-            "install", ComponentInstallationStateService.JOB_TYPE, "precheck", "reset");
+            "install", ComponentInstallationStateService.JOB_TYPE, "component_uninstall", "component_reinstall",
+            "precheck", "reset", "restore", "node_test");
     private static final List<String> ACTIVE_STATUSES = List.of("pending", "running");
 
     private final ClusterRepository clusters;
@@ -27,12 +28,23 @@ public class InstallerAdmission {
     }
 
     public long submit(long clusterId, LongSupplier submitter) {
+        return submit(clusterId, submitter, false);
+    }
+
+    public long submitNodeTest(long clusterId, LongSupplier submitter) {
+        return submit(clusterId, submitter, true);
+    }
+
+    private long submit(long clusterId, LongSupplier submitter, boolean nodeTest) {
         Long jobId = transactions.execute(status -> {
             clusters.findByIdForUpdate(clusterId)
                     .orElseThrow(() -> new IllegalArgumentException("集群不存在: " + clusterId));
             jobs.findFirstByClusterIdAndTypeInAndStatusInOrderByIdDesc(
                     clusterId, INSTALLER_TYPES, ACTIVE_STATUSES)
                     .ifPresent(job -> {
+                        if (nodeTest && "node_test".equals(job.getType())) {
+                            throw new io.kubefoundry.ssh.NodeTestService.ActiveNodeTestException(job.getId());
+                        }
                         throw new ActiveInstallerJobException(job.getType(), job.getId());
                     });
             return submitter.getAsLong();
@@ -56,7 +68,7 @@ public class InstallerAdmission {
             clusters.findByIdForUpdate(clusterId)
                     .orElseThrow(() -> new IllegalArgumentException("集群不存在: " + clusterId));
             jobs.findFirstByClusterIdAndTypeInAndStatusInOrderByIdDesc(
-                    clusterId, INSTALLER_TYPES, ACTIVE_STATUSES)
+                    clusterId, INSTALLER_TYPES.stream().filter(type -> !"node_test".equals(type)).toList(), ACTIVE_STATUSES)
                     .ifPresent(job -> {
                         throw new ActiveInstallerJobException(job.getType(), job.getId());
                     });

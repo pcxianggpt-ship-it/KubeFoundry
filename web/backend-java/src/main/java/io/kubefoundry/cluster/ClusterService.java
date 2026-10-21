@@ -7,6 +7,9 @@ import io.kubefoundry.credential.AesGcmCredentialCipher;
 import io.kubefoundry.credential.EncryptedCredential;
 import io.kubefoundry.job.JobRepository;
 import io.kubefoundry.installer.InstallerAdmission;
+import io.kubefoundry.installer.ClusterSettingsService;
+import io.kubefoundry.installer.ExternalRegistry;
+import java.util.Map;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +30,7 @@ public class ClusterService {
     private final InstallerAdmission admission;
     private final ClusterComponentRepository components;
     private final ObjectMapper mapper;
+    private final ClusterSettingsService settings;
 
     public ClusterService(
             ClusterRepository clusters,
@@ -35,7 +39,8 @@ public class ClusterService {
             ObjectProvider<AesGcmCredentialCipher> credentialCipherProvider,
             InstallerAdmission admission,
             ClusterComponentRepository components,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            ClusterSettingsService settings) {
         this.clusters = clusters;
         this.nodes = nodes;
         this.jobs = jobs;
@@ -43,6 +48,7 @@ public class ClusterService {
         this.admission = admission;
         this.components = components;
         this.mapper = mapper;
+        this.settings = settings;
     }
 
     @Transactional(readOnly = true)
@@ -61,10 +67,13 @@ public class ClusterService {
         Cluster cluster = clusters.findByName(name).orElse(null);
         boolean created = cluster == null;
         if (created) cluster = new Cluster(name);
+        else requireConfigurationMutable(cluster);
         cluster.update(name, request.description(), request.k8sVersion(), null, null, null, null,
                 null, request.status());
         updateInstallationConfiguration(cluster, request);
-        return new UpsertClusterResult(response(clusters.save(cluster)), created);
+        cluster = clusters.save(cluster);
+        updateExternalRegistries(cluster, request);
+        return new UpsertClusterResult(response(cluster), created);
     }
 
     @Transactional
@@ -75,7 +84,9 @@ public class ClusterService {
         cluster.update(name, request.description(), request.k8sVersion(), null, null, null, null,
                 null, request.status());
         updateInstallationConfiguration(cluster, request);
-        return response(clusters.save(cluster));
+        cluster = clusters.save(cluster);
+        updateExternalRegistries(cluster, request);
+        return response(cluster);
     }
 
     @Transactional
@@ -258,7 +269,20 @@ public class ClusterService {
     }
 
     private ClusterResponse response(Cluster cluster) {
-        return ClusterResponse.from(cluster, isConfigurationLocked(cluster));
+        Map<?, ?> advanced = (Map<?, ?>) settings.getClusterSettings(cluster.getId()).get("advanced");
+        List<ExternalRegistry> external = ExternalRegistry.parse(advanced.containsKey("external_registries")
+                ? advanced.get("external_registries") : List.of());
+        return ClusterResponse.from(cluster, isConfigurationLocked(cluster), external);
+    }
+
+    private void updateExternalRegistries(Cluster cluster, ClusterRequest request) {
+        if (request.externalRegistries() == null) return;
+        List<ExternalRegistry> external = ExternalRegistry.parse(request.externalRegistries());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> advanced = new java.util.LinkedHashMap<>((Map<String, Object>)
+                settings.getClusterSettings(cluster.getId()).get("advanced"));
+        advanced.put("external_registries", ExternalRegistry.configuration(external));
+        settings.updateClusterSettings(cluster.getId(), Map.of("advanced", advanced));
     }
 
     private static void updateInstallationConfiguration(Cluster cluster, ClusterRequest request) {
@@ -331,7 +355,13 @@ public class ClusterService {
             @JsonProperty("k8s_version") String k8sVersion,
             @JsonProperty("kubernetes_work_dir") String kubernetesWorkDir,
             @JsonProperty("image_registry_type") String imageRegistryType,
-            String status) {}
+            String status,
+            @JsonProperty("external_registries") List<Map<String, Object>> externalRegistries) {
+        public ClusterRequest(String name, String description, String k8sVersion,
+                String kubernetesWorkDir, String imageRegistryType, String status) {
+            this(name, description, k8sVersion, kubernetesWorkDir, imageRegistryType, status, null);
+        }
+    }
 
     public record ClusterResponse(
             long id,
@@ -343,12 +373,14 @@ public class ClusterService {
             String status,
             @JsonProperty("node_config_version") long nodeConfigVersion,
             @JsonProperty("node_test_status") String nodeTestStatus,
-            @JsonProperty("configuration_locked") boolean configurationLocked) {
-        static ClusterResponse from(Cluster value, boolean configurationLocked) {
+            @JsonProperty("configuration_locked") boolean configurationLocked,
+            @JsonProperty("external_registries") List<ExternalRegistry> externalRegistries) {
+        static ClusterResponse from(Cluster value, boolean configurationLocked,
+                List<ExternalRegistry> externalRegistries) {
             return new ClusterResponse(value.getId(), value.getName(), value.getDescription(),
                     value.getKubernetesVersion(), value.getKubernetesWorkDir(), value.getImageRegistryType(),
                     value.getStatus(), value.getNodeConfigVersion(), value.getNodeTestStatus(),
-                    configurationLocked);
+                    configurationLocked, externalRegistries);
         }
     }
 

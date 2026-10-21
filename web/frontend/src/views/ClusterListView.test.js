@@ -26,6 +26,25 @@ describe('ClusterListView', () => {
     listJobs.mockResolvedValue({ items: [] });
   });
 
+  it('维护列表显示活动任务和重置结果，入口进入维护概览', async () => {
+    listClusters.mockResolvedValue({ items: [{ id: 1, name: '执行中' }, { id: 2, name: '重置失败' }] });
+    listJobs.mockImplementation(id => Promise.resolve({ items: id === 1
+      ? [{ id: 11, job_type: 'component_install', status: 'running' }]
+      : [{ id: 21, job_type: 'reset', status: 'failed' }] }));
+    const wrapper = mountView('recovery');
+    await flushPromises();
+    expect(wrapper.get('h1').text()).toBe('集群恢复及重置');
+    expect(wrapper.text()).toContain('任务执行中');
+    expect(wrapper.text()).toContain('最近重置未完成');
+    expect(wrapper.find('[data-testid="create-cluster"]').exists()).toBe(false);
+    const links = wrapper.findAllComponents(RouterLinkStub).filter(link => link.classes('cluster-row__action'));
+    expect(links.map(link => link.props('to'))).toEqual([
+      { name: 'recovery-overview', params: { clusterId: '1' } },
+      { name: 'recovery-overview', params: { clusterId: '2' } }
+    ]);
+    wrapper.unmount();
+  });
+
   it('按五种集群状态显示中文主操作并直达目标路由', async () => {
     listClusters.mockResolvedValue({
       items: [

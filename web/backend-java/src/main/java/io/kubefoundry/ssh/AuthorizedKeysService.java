@@ -22,7 +22,7 @@ public class AuthorizedKeysService {
                 + "touch ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; "
                 + "grep -qxF -- " + quotedKey + " ~/.ssh/authorized_keys || "
                 + "printf '%s\\n' " + quotedKey + " >> ~/.ssh/authorized_keys";
-        SshCommandResult result = ssh.execute(session, command, Duration.ofSeconds(60));
+        SshCommandResult result = ssh.executeAsLogin(session, command, Duration.ofSeconds(60));
         if (result.exitCode() != 0) {
             throw new IOException("写入 authorized_keys 失败，退出码: " + result.exitCode());
         }

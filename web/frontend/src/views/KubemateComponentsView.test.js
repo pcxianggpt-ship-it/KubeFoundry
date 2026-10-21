@@ -1,13 +1,16 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import KubemateComponentsView from './KubemateComponentsView.vue';
-import { listComponents, listNodes, updateComponents } from '../api/client';
+import { listComponents, listNodes, operateComponent, updateComponents } from '../api/client';
+
+enableAutoUnmount(afterEach);
 
 vi.mock('../api/client', () => ({
   listComponents: vi.fn(),
   listNodes: vi.fn(),
+  operateComponent: vi.fn(),
   updateComponents: vi.fn()
 }));
 
@@ -256,5 +259,177 @@ describe('KubemateComponentsView', () => {
     await wrapper.get('[data-testid="save-components"]').trigger('click');
     await flushPromises();
     expect(updateComponents.mock.calls[0][1].groups[0]).toEqual({ key: 'nfs', enabled: false, config: {} });
+  });
+
+  async function managementView(overrides = {}, props = {}) {
+    listComponents.mockResolvedValue({ groups: groups.map(group => ({ ...group, ...(overrides[group.key] || {}) })) });
+    const wrapper = mount(KubemateComponentsView, {
+      props: { clusterId: 42, management: true, locked: true, ...props },
+      // 保持真实 Teleport；将它整体 stub 会改变已选值 ElSelect 的选项更新行为。
+      global: { plugins: [ElementPlus] }
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  it('管理模式允许配置未安装组件，先保存再加装且不跳配置下一步', async () => {
+    const wrapper = await managementView();
+    expect(wrapper.get('[data-testid="group-switch-prometheus"] input').element.disabled).toBe(false);
+    expect(wrapper.get('[data-testid="group-switch-traefik"] input').element.disabled).toBe(true);
+    expect(wrapper.get('[data-testid="install-component-prometheus"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="group-switch-prometheus"] input').setValue(true);
+    expect(wrapper.get('[data-testid="install-component-prometheus"]').attributes('disabled')).toBeDefined();
+    updateComponents.mockResolvedValueOnce({ groups: groups.map(group => group.key === 'prometheus' ? { ...group, enabled: true } : group) });
+    await wrapper.get('[data-testid="save-components"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('saved')).toHaveLength(1);
+    expect(wrapper.emitted('next')).toBeUndefined();
+    expect(wrapper.get('[data-testid="install-component-prometheus"]').attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it('加装需要准确输入组件标识，重复提交只创建一个任务并默认保留数据', async () => {
+    let finish;
+    operateComponent.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await managementView({ prometheus: { enabled: true } });
+    await wrapper.get('[data-testid="install-component-prometheus"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="confirm-component-operation"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('PROMETHEUS');
+    expect(wrapper.get('[data-testid="confirm-component-operation"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('prometheus');
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    expect(operateComponent).toHaveBeenCalledExactlyOnceWith(42, 'prometheus', 'install', { confirmation: 'prometheus', clear_data: false });
+    expect(wrapper.get('[data-testid="cancel-component-operation"]').attributes('disabled')).toBeDefined();
+    finish({ job_id: 91, status: 'pending' });
+    await flushPromises();
+    expect(wrapper.emitted('job-created')[0][0]).toEqual({ job_id: 91, status: 'pending', cluster_id: 42 });
+    expect(wrapper.get('[data-testid="install-component-prometheus"]').attributes('disabled')).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it('关闭、重新打开或切换组件都重置清空选项，NFS禁止清空共享目录', async () => {
+    const wrapper = await managementView({ nfs: { enabled: true, status: 'installed', config: { exports_mode: 'managed', server_address: '10.0.0.1' } } });
+    await wrapper.get('[data-testid="uninstall-component-traefik"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('全部 Secret/ConfigMap');
+    await wrapper.get('[data-testid="clear-component-data"] input').setValue(true);
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('traefik');
+    await wrapper.get('[data-testid="cancel-component-operation"]').trigger('click');
+    await wrapper.get('[data-testid="reinstall-component-traefik"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="clear-component-data"] input').element.checked).toBe(false);
+    expect(wrapper.get('[data-testid="component-operation-confirmation"]').element.value).toBe('');
+    await wrapper.get('[data-testid="cancel-component-operation"]').trigger('click');
+    await wrapper.get('[data-testid="uninstall-component-nfs"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="clear-component-data"] input').element.disabled).toBe(true);
+    expect(wrapper.text()).toContain('NFS 共享目录不能清空');
+    operateComponent.mockResolvedValueOnce({ job_id: 92, status: 'pending' });
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('nfs');
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await flushPromises();
+    expect(operateComponent).toHaveBeenCalledWith(42, 'nfs', 'uninstall', { confirmation: 'nfs', clear_data: false });
+    wrapper.unmount();
+  });
+
+  it('显式勾选清空才提交 true，失败后保留弹窗并可重试', async () => {
+    const wrapper = await managementView({ redis_sentinel: { enabled: true, status: 'failed', config: { has_password: true } } });
+    await wrapper.get('[data-testid="reinstall-component-redis_sentinel"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="clear-component-data"] input').setValue(true);
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('redis_sentinel');
+    operateComponent.mockRejectedValueOnce(new Error('组件任务创建失败，请重试'));
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await flushPromises();
+    expect(operateComponent).toHaveBeenCalledWith(42, 'redis_sentinel', 'reinstall', { confirmation: 'redis_sentinel', clear_data: true });
+    expect(wrapper.text()).toContain('组件任务创建失败，请重试');
+    expect(wrapper.get('[data-testid="confirm-component-operation"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.get('[data-testid="clear-component-data"] input').element.checked).toBe(true);
+    operateComponent.mockResolvedValueOnce({ job_id: 94, status: 'pending' });
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await flushPromises();
+    expect(operateComponent).toHaveBeenCalledTimes(2);
+    expect(wrapper.emitted('job-created')[0][0]).toMatchObject({ job_id: 94, cluster_id: 42 });
+    wrapper.unmount();
+  });
+
+  it.each(['uninstall', 'reinstall'])('Prometheus %s 禁止清除无独占归属记录的本地目录', async action => {
+    const wrapper = await managementView({ prometheus: { enabled: true, status: 'installed' } });
+    await wrapper.get(`[data-testid="${action}-component-prometheus"]`).trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="clear-component-data"] input').element.disabled).toBe(true);
+    expect(wrapper.text()).toContain('Prometheus 本地目录缺少独占归属记录，本期仅支持保留数据卸载或重装。');
+    // 即使输入事件被外部代码触发，提交时也不能越过限制。
+    wrapper.findComponent({ name: 'ElCheckbox' }).vm.$emit('update:modelValue', true);
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('prometheus');
+    operateComponent.mockResolvedValueOnce({ job_id: 95, status: 'pending' });
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await flushPromises();
+    expect(operateComponent).toHaveBeenCalledExactlyOnceWith(42, 'prometheus', action, { confirmation: 'prometheus', clear_data: false });
+  });
+
+  it('卸载默认保留数据，打开确认后集群进入忙状态也不能提交', async () => {
+    const wrapper = await managementView();
+    await wrapper.get('[data-testid="uninstall-component-traefik"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="clear-component-data"] input').element.checked).toBe(false);
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('traefik');
+    await wrapper.setProps({ busy: true });
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    expect(operateComponent).not.toHaveBeenCalled();
+    await wrapper.setProps({ busy: false });
+    operateComponent.mockResolvedValueOnce({ job_id: 96, status: 'pending' });
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    await flushPromises();
+    expect(operateComponent).toHaveBeenCalledExactlyOnceWith(42, 'traefik', 'uninstall', { confirmation: 'traefik', clear_data: false });
+  });
+
+  it.each(['resolve', 'reject'])('切换集群后忽略旧组件操作的 %s 响应', async result => {
+    const wrapper = await managementView();
+    await wrapper.get('[data-testid="uninstall-component-traefik"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="component-operation-confirmation"]').setValue('traefik');
+    let resolveOld, rejectOld;
+    operateComponent.mockReturnValueOnce(new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject; }));
+    await wrapper.get('[data-testid="confirm-component-operation"]').trigger('click');
+    listComponents.mockResolvedValueOnce({ groups: [{ ...groups[1], name: '新集群组件' }] });
+    await wrapper.setProps({ clusterId: 43 });
+    await flushPromises();
+    if (result === 'resolve') resolveOld({ job_id: 97, status: 'pending' });
+    else rejectOld(new Error('旧集群创建失败'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('新集群组件');
+    expect(wrapper.text()).not.toContain('旧集群创建失败');
+    expect(wrapper.emitted('job-created')).toBeUndefined();
+    expect(wrapper.get('[data-testid="group-switch-kubemate"] input').element.disabled).toBe(false);
+  });
+
+  it.each(['installing', 'uninstalling', 'reinstalling'])('%s 组件保持只读且不能提交新操作', async status => {
+    const wrapper = await managementView({ prometheus: { enabled: true, status } });
+    expect(wrapper.get('[data-testid="group-switch-prometheus"] input').element.disabled).toBe(true);
+    expect(wrapper.find('[data-testid="install-component-prometheus"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="uninstall-component-prometheus"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('活跃任务禁用全部配置及操作，异步保存不会写入切换后的集群', async () => {
+    const wrapper = await managementView({}, { busy: true });
+    expect(wrapper.get('[data-testid="group-switch-prometheus"] input').element.disabled).toBe(true);
+    expect(wrapper.get('[data-testid="uninstall-component-traefik"]').attributes('disabled')).toBeDefined();
+    await wrapper.setProps({ busy: false });
+    await wrapper.get('[data-testid="group-switch-prometheus"] input').setValue(true);
+    let finishSave;
+    updateComponents.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve; }));
+    await wrapper.get('[data-testid="save-components"]').trigger('click');
+    listComponents.mockResolvedValueOnce({ groups: [{ ...groups[1], name: '新集群组件' }] });
+    await wrapper.setProps({ clusterId: 43 });
+    await flushPromises();
+    finishSave({ groups });
+    await flushPromises();
+    expect(wrapper.text()).toContain('新集群组件');
+    expect(wrapper.emitted('saved')).toBeUndefined();
+    wrapper.unmount();
   });
 });

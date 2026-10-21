@@ -9,7 +9,9 @@
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   ARCH        - 系统架构（amd64/arm64）
 #   REGISTRY_IP - 镜像仓库IP地址
+#   KF_REGISTRY_PORT/REGISTRY_PORT - 镜像仓库端口（默认5000）
 #   CONTAINERD_ROOT - containerd 数据目录
+#   KF_EXTERNAL_REGISTRIES - 外部仓库，每行为 address<TAB>skip_verify
 #===============================================================================
 
 set -o errexit -o nounset -o pipefail
@@ -26,10 +28,20 @@ if [[ -z "${REGISTRY_IP:-}" ]]; then
     exit 1
 fi
 
+registry_port="${KF_REGISTRY_PORT:-${REGISTRY_PORT:-5000}}"
+if ! [[ "${registry_port}" =~ ^[0-9]+$ ]] \
+    || (( 10#${registry_port} < 1 || 10#${registry_port} > 65535 )); then
+    log_error "镜像仓库端口无效（应为 1-65535）: ${registry_port}"
+    exit 1
+fi
+
 if [[ -z "${CONTAINERD_ROOT:-}" ]]; then
     log_error "缺少环境变量 CONTAINERD_ROOT（containerd 数据目录）"
     exit 1
 fi
+
+kf_validate_external_registries "${REGISTRY_IP}" "${registry_port}" \
+    || { log_error "外部镜像仓库参数无效、重复或与内置仓库冲突"; exit 1; }
 
 log_info "开始安装containerd（架构: ${ARCH}）..."
 
@@ -53,7 +65,9 @@ tar Cxzvf /opt/cni/bin cni-plugins-linux-${ARCH}-v1.8.0.tgz
 # 生成默认配置文件
 mkdir -p /etc/containerd
 containerd_config="$(mktemp)"
-trap 'rm -f "${containerd_config}"' EXIT
+containerd_registry_config="$(mktemp)"
+buildkit_config="$(mktemp)"
+trap 'rm -f "${containerd_config}" "${containerd_registry_config}" "${buildkit_config}"' EXIT
 cp config-1.7.18.toml "${containerd_config}"
 
 # 配置 containerd 数据目录，避免使用镜像默认的 /var/lib/containerd。
@@ -66,6 +80,25 @@ if ! sed -i -E "0,/^[[:space:]]*root[[:space:]]*=/s|^[[:space:]]*root[[:space:]]
     log_error "containerd 数据目录配置写入失败"
     exit 1
 fi
+# 启用 CRI 的 hosts.toml 读取目录，不依赖安装介质模板中的默认值。
+awk '
+    /^[[:space:]]*\[/ {
+        if (inside && !written) print "    config_path = \"/etc/containerd/certs.d\""
+        inside = ($0 ~ /^[[:space:]]*\[plugins\."io\.containerd\.grpc\.v1\.cri"\.registry\][[:space:]]*$/)
+        if (inside) found = 1
+    }
+    inside && /^[[:space:]]*config_path[[:space:]]*=/ {
+        if (!written) print "    config_path = \"/etc/containerd/certs.d\""
+        written = 1
+        next
+    }
+    { print }
+    END {
+        if (inside && !written) print "    config_path = \"/etc/containerd/certs.d\""
+        if (!found) print "\n[plugins.\"io.containerd.grpc.v1.cri\".registry]\n    config_path = \"/etc/containerd/certs.d\""
+    }
+' "${containerd_config}" > "${containerd_registry_config}"
+mv -f -- "${containerd_registry_config}" "${containerd_config}"
 kf_install_replacement "${containerd_config}" /etc/containerd/config.toml \
     containerd.config 0644 || { log_error "containerd 配置存在未受管变更"; exit 1; }
 
@@ -78,8 +111,24 @@ for buildkit_unit in buildkit.service buildkit.socket; do
     kf_install_replacement "${buildkit_unit}" "/etc/systemd/system/${buildkit_unit}" \
         "${buildkit_unit}" 0644 || { log_error "${buildkit_unit} 存在未受管变更"; exit 1; }
 done
+
+printf '%s\n' \
+    '# Managed by KubeFoundry v0.3.2' \
+    "[registry.\"${REGISTRY_IP}:${registry_port}\"]" \
+    '  http = true' \
+    '  insecure = true' > "${buildkit_config}"
+kf_install_replacement "${buildkit_config}" /etc/buildkit/buildkitd.toml \
+    buildkit.config 0644 || { log_error "BuildKit 配置存在未受管变更"; exit 1; }
+
 systemctl daemon-reload
+buildkit_was_active=0
+if systemctl is-active --quiet buildkit.service; then
+    buildkit_was_active=1
+fi
 systemctl enable buildkit.service --now
+if [ "${buildkit_was_active}" -eq 1 ]; then
+    systemctl restart buildkit.service
+fi
 
 # 安装nerdctl
 tar -zxf nerdctl-2.2.0-linux-${ARCH}.tar.gz
@@ -88,10 +137,12 @@ mv nerdctl /usr/local/bin/
 
 write_registry_hosts() {
     local target="$1" server="$2" temporary
-    if [ -e "${target}" ] && ! grep -Fqx '# Managed by KubeFoundry v0.3.2' "${target}"; then
+    if [ "$(readlink -m -- "$(dirname "${target}")")" != "$(dirname "${target}")" ] \
+        || ! kf_require_owned_or_absent "${target}"; then
         log_error "Registry 配置已存在且不属于 KubeFoundry: ${target}"
         return 1
     fi
+    mkdir -p -- "$(dirname "${target}")"
     temporary="${target}.tmp.$$"
     cat > "${temporary}" <<EOF
 # Managed by KubeFoundry v0.3.2
@@ -105,16 +156,24 @@ EOF
 }
 
 # 配置镜像仓库地址（使用 IP）
-mkdir -p "/etc/containerd/certs.d/${REGISTRY_IP}:5000"
 write_registry_hosts "/etc/containerd/certs.d/${REGISTRY_IP}:5000/hosts.toml" "${REGISTRY_IP}:5000"
 
 # 配置镜像仓库地址（使用域名）
-mkdir -p /etc/containerd/certs.d/registry:5000
 write_registry_hosts /etc/containerd/certs.d/registry:5000/hosts.toml registry:5000
+
+kf_install_external_registries /etc/containerd/certs.d "${REGISTRY_IP}" "${registry_port}" \
+    || { log_error "外部镜像仓库配置写入失败，可能存在未受管文件、用户修改或不安全路径"; exit 1; }
 
 # 启动containerd
 systemctl daemon-reload
+containerd_was_active=0
+if systemctl is-active --quiet containerd; then
+    containerd_was_active=1
+fi
 systemctl enable --now containerd
+if [ "${containerd_was_active}" -eq 1 ]; then
+    systemctl restart containerd
+fi
 
 log_info "containerd安装完成"
 log_info "已安装: containerd 1.7.18, runc 1.3.3, cni-plugins 1.8.0, buildkit 0.25.2, nerdctl 2.2.0"

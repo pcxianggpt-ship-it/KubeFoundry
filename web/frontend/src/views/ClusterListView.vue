@@ -2,8 +2,8 @@
   <section class="page-view cluster-list-view">
     <header class="page-header">
       <div>
-        <h1>{{ mode === 'install' ? '集群安装' : '集群配置' }}</h1>
-        <p>{{ mode === 'install' ? '查看预检查、安装任务和远程重置状态。' : '维护集群信息、服务器节点和 Kubemate 配置。' }}</p>
+        <h1>{{ mode === 'recovery' ? '集群恢复及重置' : mode === 'install' ? '集群安装' : '集群配置' }}</h1>
+        <p>{{ mode === 'recovery' ? '选择集群，查看维护记录并执行远程重置。' : mode === 'install' ? '查看预检查和安装任务状态。' : '维护集群信息、服务器节点和 Kubemate 配置。' }}</p>
       </div>
       <div class="page-actions">
         <el-button
@@ -126,13 +126,14 @@ import { listClusters, listJobs } from '../api/client';
 import { safeErrorMessage } from '../utils/redaction';
 
 const props = defineProps({
-  mode: { type: String, default: 'config', validator: (value) => ['config', 'install'].includes(value) }
+  mode: { type: String, default: 'config', validator: (value) => ['config', 'install', 'recovery'].includes(value) }
 });
 
 const validStages = new Set(['cluster-info', 'nodes', 'components', 'precheck']);
 const clusters = ref([]);
 const loading = ref(true);
 const errorMessage = ref('');
+let loadSequence = 0;
 
 onMounted(loadClusters);
 watch(() => props.mode, loadClusters);
@@ -145,24 +146,33 @@ function normalizeList(payload) {
 }
 
 async function loadClusters() {
+  const sequence = ++loadSequence;
+  const mode = props.mode;
   loading.value = true;
   errorMessage.value = '';
   try {
     const listed = normalizeList(await listClusters());
-    clusters.value = await Promise.all(listed.map(enrichClusterStatus));
+    const enriched = await Promise.all(listed.map((cluster) => enrichClusterStatus(cluster, mode)));
+    if (sequence === loadSequence) clusters.value = enriched;
   } catch (error) {
-    clusters.value = [];
-    errorMessage.value = safeErrorMessage(error);
+    if (sequence === loadSequence) {
+      clusters.value = [];
+      errorMessage.value = safeErrorMessage(error);
+    }
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
-async function enrichClusterStatus(cluster) {
+async function enrichClusterStatus(cluster, mode) {
   try {
     const jobs = normalizeList(await listJobs(cluster.id))
       .slice()
       .sort((left, right) => Number(right.id || 0) - Number(left.id || 0));
+    if (mode === 'recovery') {
+      return { ...cluster, recovery_running: jobs.some((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore'].includes(job.job_type)
+        && ['pending', 'running'].includes(job.status)), latest_reset: jobs.find((job) => job.job_type === 'reset') };
+    }
     const install = jobs.find((job) => ['install', 'component_install'].includes(job.job_type));
     if (install) {
       if (['pending', 'running'].includes(install.status)) {
@@ -186,6 +196,7 @@ async function enrichClusterStatus(cluster) {
 }
 
 function workspaceRoute(cluster, fallbackStage) {
+  if (props.mode === 'recovery') return { name: 'recovery-overview', params: { clusterId: String(cluster.id) } };
   if (props.mode === 'install') {
     return { name: 'install-overview', params: { clusterId: String(cluster.id) } };
   }
@@ -215,6 +226,16 @@ function jobRoute(cluster) {
 
 function presentation(cluster) {
   const status = cluster.status || 'draft';
+  if (props.mode === 'recovery') {
+    const failed = ['failed', 'interrupted'].includes(cluster.latest_reset?.status);
+    return {
+      actionText: '恢复及重置',
+      icon: cluster.recovery_running ? Clock : failed ? WarningFilled : CircleCheckFilled,
+      statusText: cluster.recovery_running ? '任务执行中' : failed ? '最近重置未完成' : cluster.latest_reset?.status === 'success' ? '重置已完成' : '查看维护状态',
+      tone: cluster.recovery_running ? 'running' : failed ? 'error' : 'ready',
+      to: workspaceRoute(cluster, 'cluster-info')
+    };
+  }
   if (props.mode === 'config') {
     const locked = cluster.configuration_locked || ['installed', 'resetting', 'reset_failed'].includes(status);
     return {

@@ -2,7 +2,7 @@
   <section class="page-view reset-confirm-view">
     <header class="workspace-header">
       <div>
-        <RouterLink class="back-link" :to="overviewRoute"><ArrowLeft aria-hidden="true" />返回安装概览</RouterLink>
+        <RouterLink class="back-link" :to="overviewRoute"><ArrowLeft aria-hidden="true" />返回恢复及重置</RouterLink>
         <p class="page-eyebrow">远程重置</p>
         <h1>确认清理 {{ cluster?.name || '集群' }}</h1>
       </div>
@@ -16,10 +16,10 @@
     </section>
     <template v-else-if="cluster">
       <el-alert title="远程重置不可恢复" type="error" show-icon :closable="false">
-        <template #default>将清理 KubeFoundry 管理的 Kubernetes 数据、网络配置及 Registry 容器。集群配置和任务历史会保留。</template>
+        <template #default>将清理 KubeFoundry 管理的 Kubernetes 数据、网络配置，以及 nerdctl 默认命名空间中的全部容器。集群配置和任务历史会保留。</template>
       </el-alert>
       <section class="reset-scope" aria-label="远程重置范围">
-        <div><h2>目标节点</h2><ul><li v-for="node in nodes" :key="node.id"><strong>{{ node.hostname }}</strong><span>{{ roleLabel(node.roles) }}</span></li></ul></div>
+        <div><h2>目标节点</h2><ul><li v-for="node in nodes" :key="node.id"><strong>{{ node.hostname }}</strong><span>{{ node.ip || '-' }}</span><span>{{ roleLabel(node.roles) }}</span></li></ul></div>
         <div><h2>受管清理目录</h2><ul><li>{{ cluster.kubernetes_work_dir }}/kubelet_root</li><li>{{ cluster.kubernetes_work_dir }}/etcd_root</li><li>{{ cluster.kubernetes_work_dir }}/containerd_root</li><li v-if="hasRegistry">{{ cluster.kubernetes_work_dir }}/04.registry</li></ul></div>
         <div>
           <h2>安全清理规则</h2>
@@ -62,11 +62,13 @@ const submitting = ref(false);
 const acknowledged = ref(false);
 const confirmationPhrase = ref('');
 const errorMessage = ref('');
+let loadSequence = 0;
 const clusterId = computed(() => String(route.params.clusterId));
 const expectedPhrase = computed(() => `RESET ${cluster.value?.name || ''}`.trim());
-const canSubmit = computed(() => acknowledged.value && confirmationPhrase.value === expectedPhrase.value && !submitting.value);
+const canSubmit = computed(() => !loading.value && cluster.value?.configuration_locked
+  && nodes.value.length > 0 && acknowledged.value && confirmationPhrase.value === expectedPhrase.value && !submitting.value);
 const hasRegistry = computed(() => nodes.value.some((node) => node.roles?.includes('registry')));
-const overviewRoute = computed(() => ({ name: 'install-overview', params: { clusterId: clusterId.value } }));
+const overviewRoute = computed(() => ({ name: 'recovery-overview', params: { clusterId: clusterId.value } }));
 
 onMounted(load);
 watch(clusterId, load);
@@ -75,26 +77,35 @@ function items(payload) { return Array.isArray(payload) ? payload : payload?.ite
 function roleLabel(roles) { return (roles || []).map((role) => ({ control_plane: '控制节点', worker: '工作节点', registry: '镜像仓库' }[role] || role)).join('、'); }
 
 async function load() {
+  const sequence = ++loadSequence;
+  const requestedId = clusterId.value;
   loading.value = true;
   errorMessage.value = '';
+  cluster.value = null;
+  nodes.value = [];
+  acknowledged.value = false;
+  confirmationPhrase.value = '';
   try {
-    const [clusterPayload, nodePayload] = await Promise.all([getCluster(clusterId.value), listNodes(clusterId.value)]);
+    const [clusterPayload, nodePayload] = await Promise.all([getCluster(requestedId), listNodes(requestedId)]);
+    if (sequence !== loadSequence) return;
     cluster.value = clusterPayload?.data || clusterPayload;
-    nodes.value = items(nodePayload);
+    nodes.value = items(nodePayload).filter(node => !node.is_draft);
   } catch (error) {
-    errorMessage.value = safeErrorMessage(error, '无法加载远程重置范围。');
+    if (sequence === loadSequence) errorMessage.value = safeErrorMessage(error, '无法加载远程重置范围。');
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
 async function submit() {
   if (!canSubmit.value) return;
+  const requestedId = clusterId.value;
+  const phrase = confirmationPhrase.value;
   submitting.value = true;
   errorMessage.value = '';
   try {
-    const accepted = await resetCluster(clusterId.value, acknowledged.value, confirmationPhrase.value);
-    await router.push({ name: 'cluster-job-execution', params: { clusterId: clusterId.value, jobId: String(accepted.job_id || accepted.id) } });
+    const accepted = await resetCluster(requestedId, true, phrase);
+    if (requestedId === clusterId.value) await router.push({ name: 'recovery-job-execution', params: { clusterId: requestedId, jobId: String(accepted.job_id || accepted.id) } });
   } catch (error) {
     errorMessage.value = safeErrorMessage(error, '远程重置任务创建失败。');
   } finally {

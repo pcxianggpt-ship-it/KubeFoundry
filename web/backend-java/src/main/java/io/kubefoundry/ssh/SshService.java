@@ -2,6 +2,11 @@ package io.kubefoundry.ssh;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -24,37 +29,120 @@ import org.springframework.stereotype.Service;
 public final class SshService {
 
     private static final int MAX_CAPTURE_BYTES = 1024 * 1024;
+    private static final Duration PRIVILEGE_TIMEOUT = Duration.ofSeconds(30);
+
+    /** Verify the actual login UID and an executable root Bash, never the account name. */
+    public void requireRootAccess(SshSession session) throws IOException {
+        if (session == null) throw new IllegalArgumentException("SSH 会话不能为空");
+        session.clearRootContext();
+        SshCommandResult identity = executeAsLogin(session, "/usr/bin/id -u", PRIVILEGE_TIMEOUT);
+        String uid = identity.stdout().trim();
+        if (identity.exitCode() != 0 || !uid.matches("[0-9]{1,10}")) {
+            throw new IOException("无法验证远程登录用户的实际 UID");
+        }
+        String probe = "test \"$(/usr/bin/id -u)\" = 0 && printf '__KF_ROOT_BASH__=0\\n'";
+        String command = ("0".equals(uid) ? "" : "sudo -n -k -H -u root -- ")
+                + "/bin/bash -p -c " + AuthorizedKeysService.shellQuote(probe);
+        SshCommandResult result = executeAsLogin(session, command, PRIVILEGE_TIMEOUT);
+        if (result.exitCode() != 0 || !"__KF_ROOT_BASH__=0".equals(result.stdout().trim())) {
+            if ("0".equals(uid)) throw new SshPrivilegeException("远程权限校验失败：实际 UID=0，但 root Bash 身份验证未通过");
+            throw new SshPrivilegeException("远程权限校验失败：需要可非交互执行 root Bash 的免密 sudo 权限；"
+                    + "本版本不接受 sudo 口令或需要终端交互的授权");
+        }
+        session.rootContext(uid);
+    }
+
+    public SshCommandResult executeAsLogin(SshSession session, String command, Duration timeout) throws IOException {
+        return execute(session, command, timeout, null, false);
+    }
 
     public SshCommandResult execute(SshSession session, String command, Duration timeout) throws IOException {
+        return execute(session, command, timeout, null);
+    }
+
+    /** UTF-8 fragments are decoded independently for stdout/stderr before delivery. */
+    public SshCommandResult executeStreaming(
+            SshSession session, String command, Duration timeout, OutputListener listener) throws IOException {
+        if (listener == null) throw new IllegalArgumentException("输出监听器不能为空");
+        return execute(session, command, timeout, listener);
+    }
+
+    private SshCommandResult execute(
+            SshSession session, String command, Duration timeout, OutputListener listener) throws IOException {
+        return execute(session, command, timeout, listener, true);
+    }
+
+    private SshCommandResult execute(SshSession session, String command, Duration timeout,
+            OutputListener listener, boolean rootContext) throws IOException {
         if (session == null) throw new IllegalArgumentException("SSH 会话不能为空");
         if (command == null || command.isBlank()) throw new IllegalArgumentException("远程命令不能为空");
         if (timeout == null || timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("命令超时必须大于 0");
         }
 
-        LimitedOutputStream stdout = new LimitedOutputStream(MAX_CAPTURE_BYTES);
-        LimitedOutputStream stderr = new LimitedOutputStream(MAX_CAPTURE_BYTES);
-        try (ChannelExec channel = session.delegate().createExecChannel(command)) {
+        StreamingOutputStream stdout = new StreamingOutputStream("stdout", listener);
+        StreamingOutputStream stderr = new StreamingOutputStream("stderr", listener);
+        try (ChannelExec channel = session.delegate().createExecChannel(rootContext ? session.command(command) : command)) {
             channel.setOut(stdout);
             channel.setErr(stderr);
             channel.open().verify(timeout);
             Set<ClientChannelEvent> events = channel.waitFor(
                     EnumSet.of(ClientChannelEvent.CLOSED), timeout);
+            stdout.checkFailure();
+            stderr.checkFailure();
             if (events.contains(ClientChannelEvent.TIMEOUT) || channel.getExitStatus() == null) {
                 throw new SshCommandTimeoutException("远程命令执行超时");
             }
             return new SshCommandResult(
                     channel.getExitStatus(), stdout.asString(), stderr.asString());
+        } finally {
+            // Channel close precedes the final decode, including the timeout/disconnect path.
+            try { stdout.finish(); } finally { stderr.finish(); }
         }
+    }
+
+    @FunctionalInterface
+    public interface OutputListener {
+        void accept(String stream, String text) throws IOException;
+    }
+
+    public record Upload(Path local, String remote, boolean directory) { }
+
+    public void preflightUploads(SshSession session, List<Upload> uploads) throws IOException {
+        FileTransferPreflight.check(this, session, uploads);
+    }
+
+    public void ensureDirectories(SshSession session, List<String> directories) throws IOException {
+        if (!session.hasRootContext()) {
+            // 兼容未启用安装提权上下文的基础 SFTP 调用方。
+            String command = "umask 077 && mkdir -p " + directories.stream()
+                    .map(SshService::normalizeRemoteDirectory).map(RemoteFilePolicy::quote)
+                    .collect(java.util.stream.Collectors.joining(" "));
+            SshCommandResult result = execute(session, "bash -lc " + RemoteFilePolicy.quote(command), PRIVILEGE_TIMEOUT);
+            if (result.exitCode() != 0) throw RemoteFilePolicy.failure("创建远端目录", result);
+            return;
+        }
+        StringBuilder checks = new StringBuilder();
+        StringBuilder create = new StringBuilder();
+        for (String directory : directories.stream().distinct().toList()) {
+            String path = RemoteFilePolicy.quote(normalizeRemoteDirectory(directory));
+            checks.append("checked_dir ").append(path).append(" 2\n");
+            create.append("checked_dir ").append(path).append(" 1\n");
+        }
+        RemoteFilePolicy.run(this, session, "创建远端目录", checks.toString() + create);
     }
 
     public void upload(SshSession session, Path local, String remotePath) throws IOException {
         if (session == null) throw new IllegalArgumentException("SSH 会话不能为空");
-        if (local == null || !Files.isRegularFile(local)) {
+        if (local == null || !Files.isRegularFile(local, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(local)) {
             throw new IllegalArgumentException("本地上传文件不存在");
         }
         if (remotePath == null || remotePath.isBlank()) {
             throw new IllegalArgumentException("远端路径不能为空");
+        }
+        if (session.hasRootContext()) {
+            new PrivilegedSftpTransfer(this).upload(session, local, normalizeRemoteFile(remotePath));
+            return;
         }
         try (SftpClient sftp = SftpClientFactory.instance().createSftpClient(session.delegate())) {
             String normalizedRemote = normalizeRemoteFile(remotePath);
@@ -76,6 +164,10 @@ public final class SshService {
         }
         String normalizedRemote = normalizeRemoteDirectory(remoteDirectory);
         Path root = localDirectory.toAbsolutePath().normalize();
+        if (session.hasRootContext()) {
+            new PrivilegedSftpTransfer(this).uploadDirectory(session, root, normalizedRemote);
+            return;
+        }
         try (SftpClient sftp = SftpClientFactory.instance().createSftpClient(session.delegate())) {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
@@ -109,17 +201,37 @@ public final class SshService {
             throw new IllegalArgumentException("远端路径不能为空");
         }
         if (local == null) throw new IllegalArgumentException("本地下载路径不能为空");
+        if (Files.isSymbolicLink(local)) throw new IllegalArgumentException("本地下载目标不能是符号链接");
+        if (session.hasRootContext()) {
+            new PrivilegedSftpTransfer(this).download(session, normalizeRemoteFile(remotePath), local);
+            return;
+        }
         Path parent = local.toAbsolutePath().normalize().getParent();
         if (parent != null) Files.createDirectories(parent);
         try (SftpClient sftp = SftpClientFactory.instance().createSftpClient(session.delegate())) {
-            try (java.io.InputStream input = sftp.read(remotePath)) {
+            String normalized = normalizeRemoteFile(remotePath);
+            int separator = normalized.lastIndexOf('/');
+            String current = "";
+            for (String part : normalized.substring(0, separator).split("/")) {
+                if (part.isEmpty()) continue;
+                current += "/" + part;
+                requireSafeRemoteDirectory(current, sftp.lstat(current));
+            }
+            SftpClient.Attributes attrs = sftp.lstat(normalized);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                throw new IllegalArgumentException("远端下载源必须是非符号链接普通文件");
+            }
+            try (java.io.InputStream input = sftp.read(normalized)) {
                 Files.copy(input, local, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
 
-    private static void rejectUnsafeLocalPath(Path root, Path path, boolean directory) {
+    static void rejectUnsafeLocalPath(Path root, Path path, boolean directory) {
         Path normalized = path.toAbsolutePath().normalize();
+        if (normalized.toString().indexOf('\n') >= 0 || normalized.toString().indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("本地上传路径包含控制字符");
+        }
         if (!normalized.startsWith(root)) {
             throw new IllegalArgumentException("本地上传路径越界");
         }
@@ -131,11 +243,14 @@ public final class SshService {
         }
     }
 
-    private static String normalizeRemoteDirectory(String remoteDirectory) {
+    static String normalizeRemoteDirectory(String remoteDirectory) {
         if (remoteDirectory == null || remoteDirectory.isBlank()) {
             throw new IllegalArgumentException("远端目录不能为空");
         }
         String value = remoteDirectory.replace('\\', '/');
+        if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0 || value.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("远端目录包含控制字符");
+        }
         if (!value.startsWith("/")) {
             throw new IllegalArgumentException("远端目录必须是绝对路径");
         }
@@ -156,7 +271,7 @@ public final class SshService {
         return normalized;
     }
 
-    private static String remotePathFor(Path root, Path path, String remoteRoot) {
+    static String remotePathFor(Path root, Path path, String remoteRoot) {
         Path relative = root.relativize(path.toAbsolutePath().normalize());
         if (relative.getNameCount() == 0) return remoteRoot;
         String suffix = relative.toString().replace('\\', '/');
@@ -166,7 +281,7 @@ public final class SshService {
         return remoteRoot.endsWith("/") ? remoteRoot + suffix : remoteRoot + "/" + suffix;
     }
 
-    private static void ensureRemoteDirectory(SftpClient sftp, String remoteDirectory) throws IOException {
+    static void ensureRemoteDirectory(SftpClient sftp, String remoteDirectory) throws IOException {
         String normalized = normalizeRemoteDirectory(remoteDirectory);
         String current = "";
         for (String segment : normalized.substring(1).split("/")) {
@@ -199,7 +314,7 @@ public final class SshService {
         }
     }
 
-    private static void requireSafeRemoteFileTarget(SftpClient sftp, String remotePath)
+    static void requireSafeRemoteFileTarget(SftpClient sftp, String remotePath)
             throws IOException {
         SftpClient.Attributes attributes;
         try {
@@ -216,33 +331,70 @@ public final class SshService {
         }
     }
 
-    private static final class LimitedOutputStream extends ByteArrayOutputStream {
-        private final int limit;
+    private static final class StreamingOutputStream extends OutputStream {
+        private final String stream;
+        private final OutputListener listener;
+        private final ByteArrayOutputStream capture = new ByteArrayOutputStream();
+        private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
+        private byte[] remainder = new byte[0];
+        private boolean finished;
+        private IOException failure;
 
-        private LimitedOutputStream(int limit) {
-            this.limit = limit;
+        private StreamingOutputStream(String stream, OutputListener listener) {
+            this.stream = stream;
+            this.listener = listener;
         }
 
-        @Override
-        public synchronized void write(int value) {
-            ensureCapacityFor(1);
-            super.write(value);
+        @Override public synchronized void write(int value) throws IOException {
+            write(new byte[] {(byte) value}, 0, 1);
         }
 
-        @Override
-        public synchronized void write(byte[] bytes, int offset, int length) {
-            ensureCapacityFor(length);
-            super.write(bytes, offset, length);
-        }
-
-        private void ensureCapacityFor(int length) {
-            if (count + length > limit) {
-                throw new IllegalStateException("远程命令输出超过 1 MiB 限制");
+        @Override public synchronized void write(byte[] bytes, int offset, int length) throws IOException {
+            if (finished) return;
+            if (listener == null && capture.size() + length > MAX_CAPTURE_BYTES) {
+                failure = new IOException("远程命令输出超过 1 MiB 限制");
+                throw failure;
+            }
+            capture.write(bytes, offset, Math.min(length, MAX_CAPTURE_BYTES - capture.size()));
+            if (listener != null) {
+                ByteBuffer input = ByteBuffer.allocate(remainder.length + length);
+                input.put(remainder).put(bytes, offset, length).flip();
+                decode(input, false);
+                remainder = new byte[input.remaining()];
+                input.get(remainder);
             }
         }
 
-        private String asString() {
-            return toString(StandardCharsets.UTF_8);
+        private void decode(ByteBuffer input, boolean end) throws IOException {
+            CharBuffer output = CharBuffer.allocate(4096);
+            while (true) {
+                var result = decoder.decode(input, output, end);
+                output.flip();
+                if (output.hasRemaining()) {
+                    try { listener.accept(stream, output.toString()); }
+                    catch (IOException exception) { failure = exception; throw exception; }
+                }
+                output.clear();
+                if (!result.isOverflow()) break;
+            }
+        }
+
+        private synchronized void finish() throws IOException {
+            if (finished) return;
+            finished = true;
+            if (listener != null) decode(ByteBuffer.wrap(remainder), true);
+            remainder = new byte[0];
+        }
+
+        @Override public void close() throws IOException { finish(); }
+
+        private synchronized String asString() {
+            return capture.toString(StandardCharsets.UTF_8);
+        }
+
+        private synchronized void checkFailure() throws IOException {
+            if (failure != null) throw failure;
         }
     }
 }

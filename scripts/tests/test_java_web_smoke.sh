@@ -58,7 +58,7 @@ mkdir -p "${FRONTEND_TEST_DIR}"
 mkdir -p "${TEST_ROOT}/data"
 chmod 700 "${TEST_ROOT}/data"
 KF_DATA_DIR="${TEST_ROOT}/data" \
-    java -jar "${BACKEND_DIR}/target/kubefoundry-backend-0.3.2.jar" \
+    java -jar "${BACKEND_DIR}/target/kubefoundry-backend-0.3.3.jar" \
     --server.port="${API_PORT}" >"${TEST_ROOT}/backend.log" 2>&1 &
 BACKEND_PID=$!
 
@@ -76,7 +76,7 @@ for _ in $(seq 1 90); do
         case "${health}" in
             *'"status":"ok"'*)
                 case "${health}" in
-                    *'"version":"0.3.2"'*) ready=1; break ;;
+                    *'"version":"0.3.3"'*) ready=1; break ;;
                 esac
                 ;;
         esac

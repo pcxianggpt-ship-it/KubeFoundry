@@ -72,6 +72,12 @@ export function updateComponents(clusterId, configuration) {
   return request(`/api/clusters/${clusterId}/components`, { method: 'PUT', body: JSON.stringify(configuration) });
 }
 
+export function operateComponent(clusterId, groupKey, operation, data) {
+  return request(`/api/clusters/${clusterId}/components/${encodeURIComponent(groupKey)}/${operation}`, {
+    method: 'POST', body: JSON.stringify(data)
+  });
+}
+
 export function listNodes(clusterId) {
   return request(`/api/clusters/${clusterId}/nodes`);
 }
@@ -146,6 +152,14 @@ export function startInstall(clusterId) {
 
 export function startComponentInstall(clusterId) {
   return request(`/api/clusters/${clusterId}/components/install`, { method: 'POST' });
+}
+
+export function listEtcdBackups(clusterId) {
+  return request(`/api/clusters/${clusterId}/etcd-backups`);
+}
+
+export function restoreCluster(clusterId, data) {
+  return request(`/api/clusters/${clusterId}/restore`, { method: 'POST', body: JSON.stringify(data) });
 }
 
 export function listJobs(clusterId = null) {

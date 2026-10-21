@@ -121,7 +121,7 @@ class ComponentInstallServiceTest {
         assertThat(jobs.findById(jobId).orElseThrow().getType())
                 .isEqualTo(ComponentInstallationStateService.JOB_TYPE);
         assertThat(jobSteps.findByJobIdOrderByOrder(jobId)).extracting(step -> step.getName())
-                .containsExactly("安装 Helm", "创建 Kubemate 命名空间", "安装 Traefik 网关");
+                .containsExactly("验证基础集群实际就绪", "安装 Helm", "创建 Kubemate 命名空间", "安装 Traefik 网关");
         assertThat(cluster.isInstallationLocked()).isTrue();
     }
 
@@ -147,10 +147,12 @@ class ComponentInstallServiceTest {
                 "registry", "10.0.0.20", 5000, null);
         cluster.updateInstallationConfiguration("/data/kubernetes", "REGISTRY");
         cluster.updateKubemateEnabled(true);
+        cluster.markNodeTestStatus("success");
         cluster.markComponentConfigurationChanged();
         clusters.saveAndFlush(cluster);
         Node node = new Node(cluster);
         node.update("cp-" + suffix, "10.0.0.10", "", "control_plane", "root", 22);
+        node.completeNodeTest("linux", "test", "amd64");
         nodes.saveAndFlush(node);
         components.saveAndFlush(new ClusterComponent(cluster, "traefik", true, "{}"));
         states.saveAndFlush(new ClusterComponentState(cluster, "traefik"));

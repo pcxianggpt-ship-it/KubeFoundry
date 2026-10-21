@@ -67,7 +67,7 @@ public class ClusterSettingsService {
         if (incoming == null) return mergedSettings(clusterId);
         validateIncoming(incoming);
         for (Map.Entry<String, Object> entry : incoming.entrySet()) {
-            String serialized = serialize(entry.getValue());
+            String serialized = serialize(permittedGroup(entry.getKey(), (Map<?, ?>) entry.getValue()));
             ClusterSetting setting = settings.findByClusterIdAndKey(clusterId, entry.getKey())
                     .orElseGet(() -> new ClusterSetting(cluster, entry.getKey(), serialized));
             setting.updateValue(serialized);
@@ -127,7 +127,7 @@ public class ClusterSettingsService {
 
     private void saveAppSettings(Map<String, Object> incoming) {
         for (Map.Entry<String, Object> entry : incoming.entrySet()) {
-            String serialized = serialize(entry.getValue());
+            String serialized = serialize(permittedGroup(entry.getKey(), (Map<?, ?>) entry.getValue()));
             AppSetting setting = appSettings.findById(entry.getKey())
                     .orElseGet(() -> new AppSetting(entry.getKey(), serialized));
             setting.updateValue(serialized);
@@ -177,6 +177,10 @@ public class ClusterSettingsService {
             rejectSensitiveKey(key);
             if (!allowed.contains(key)) continue;
             Object value = entry.getValue();
+            if ("advanced".equals(group) && "external_registries".equals(key)) {
+                permitted.put(key, ExternalRegistry.configuration(ExternalRegistry.parse(value)));
+                continue;
+            }
             boolean valid = "advanced".equals(group)
                     ? value instanceof Boolean
                     : value instanceof String;
@@ -194,7 +198,7 @@ public class ClusterSettingsService {
             case "paths" -> Set.of("k8s_home", "install_media", "arch", "repo_source",
                     "kubeadm_100y", "container_runtime", "registry_install", "flannel_config");
             case "env" -> Set.of("kubelet_root", "containerd_root", "etcd_data_dir");
-            case "advanced" -> Set.of("enable_ipv6_dual_stack");
+            case "advanced" -> Set.of("enable_ipv6_dual_stack", "external_registries");
             default -> Set.of();
         };
     }

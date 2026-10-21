@@ -11,6 +11,7 @@ import io.kubefoundry.cluster.Node;
 import io.kubefoundry.cluster.NodeRepository;
 import io.kubefoundry.cluster.RedisPasswordService;
 import io.kubefoundry.job.JobService;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -65,18 +66,34 @@ public class ComponentInstallService {
     }
 
     public long start(long clusterId) {
+        return start(clusterId, null);
+    }
+
+    public long start(long clusterId, String selectedGroup) {
         Cluster cluster = clusters.findById(clusterId)
                 .orElseThrow(() -> new IllegalArgumentException("集群不存在: " + clusterId));
-        if (!cluster.isInstallationLocked()) {
+        if (!cluster.isInstallationLocked() || !"installed".equals(cluster.getStatus())) {
             throw new IllegalStateException("Kubernetes 基础安装完成后才能补装组件");
         }
         List<Node> configuredNodes = InstallationNodes.normalize(nodes.findByClusterIdOrderById(clusterId));
+        InstallationGate.requireSuccessfulNodeTests(cluster, configuredNodes);
+        long expectedNodeVersion = cluster.getNodeConfigVersion();
         InstallationSnapshotPayload snapshot = snapshots.previewPayload(cluster, configuredNodes);
-        MinioInstallationAdmission.requireEnoughWorkers(snapshot);
         Set<String> candidates = installableGroups(snapshot, clusterId);
+        if (selectedGroup != null) {
+            if (!candidates.contains(selectedGroup)) {
+                throw new IllegalStateException("组件组未启用或当前不可安装: " + selectedGroup);
+            }
+            candidates = Set.of(selectedGroup);
+        }
+        if (candidates.contains("storage_observability")) MinioInstallationAdmission.requireEnoughWorkers(snapshot);
         if (candidates.contains(RedisPasswordService.GROUP_KEY)) redisPasswords.requireConfiguredPassword(clusterId);
-        InstallPlan plan = media.verifyAndChecksum(assembler.forExistingCluster(snapshot, candidates));
-        if (plan.steps().isEmpty()) throw new IllegalStateException("没有可补装的 Kubemate 组件组");
+        InstallPlan generated = assembler.forExistingCluster(snapshot, candidates);
+        if (generated.steps().isEmpty()) throw new IllegalStateException("没有可补装的 Kubemate 组件组");
+        List<InstallStep> guarded = new ArrayList<>();
+        guarded.add(readinessStep(media.projectRoot()));
+        guarded.addAll(generated.steps());
+        InstallPlan plan = media.verifyAndChecksum(new InstallPlan(guarded));
         List<JobService.StepDefinition> definitions = new ArrayList<>();
         InstallStepMetadata.Tracker metadata = InstallStepMetadata.tracker();
         for (int index = 0; index < plan.steps().size(); index++) {
@@ -96,7 +113,8 @@ public class ComponentInstallService {
                     .toList();
             definitions.add(metadata.definition(step, index + 1, operations));
         }
-        return submit(clusterId, snapshot.componentConfigurationVersion(), definitions, media.checksums(plan));
+        return submit(clusterId, snapshot.componentConfigurationVersion(), definitions,
+                media.checksums(plan), expectedNodeVersion, snapshot);
     }
 
     public long submit(
@@ -104,6 +122,12 @@ public class ComponentInstallService {
             long expectedConfigurationVersion,
             List<JobService.StepDefinition> steps,
             Map<String, String> mediaChecksums) {
+        return submit(clusterId, expectedConfigurationVersion, steps, mediaChecksums, null, null);
+    }
+
+    private long submit(long clusterId, long expectedConfigurationVersion,
+            List<JobService.StepDefinition> steps, Map<String, String> mediaChecksums, Long expectedNodeVersion,
+            InstallationSnapshotPayload frozen) {
         return admission.submit(clusterId, () -> {
             Cluster cluster = clusters.findByIdForUpdate(clusterId)
                     .orElseThrow(() -> new IllegalArgumentException("集群不存在: " + clusterId));
@@ -113,11 +137,21 @@ public class ComponentInstallService {
             Set<String> groupKeys = componentGroupKeys(steps);
             validateSubmission(cluster, groupKeys);
             List<Node> configuredNodes = InstallationNodes.normalize(nodes.findByClusterIdOrderById(clusterId));
-            MinioInstallationAdmission.requireEnoughWorkers(snapshots.previewPayload(cluster, configuredNodes));
+            if (expectedNodeVersion != null) {
+                if (!cluster.isInstallationLocked() || !"installed".equals(cluster.getStatus())
+                        || cluster.getNodeConfigVersion() != expectedNodeVersion) {
+                    throw new IllegalStateException("基础集群状态或节点配置已变化，请重新提交组件安装");
+                }
+                InstallationGate.requireSuccessfulNodeTests(cluster, configuredNodes);
+            }
+            if (groupKeys.contains("storage_observability")) {
+                MinioInstallationAdmission.requireEnoughWorkers(snapshots.previewPayload(cluster, configuredNodes));
+            }
             long jobId = jobs.submit(new JobService.JobDefinition(
                     clusterId, ComponentInstallationStateService.JOB_TYPE, List.copyOf(steps)));
-            snapshots.capture(jobId, cluster, configuredNodes,
-                    mediaChecksums == null ? Map.of() : Map.copyOf(mediaChecksums));
+            Map<String, String> checksums = mediaChecksums == null ? Map.of() : Map.copyOf(mediaChecksums);
+            if (frozen == null) snapshots.capture(jobId, cluster, configuredNodes, checksums);
+            else snapshots.capture(jobId, cluster, frozen, checksums);
             return jobId;
         });
     }
@@ -156,6 +190,15 @@ public class ComponentInstallService {
         }
         if (groupKeys.isEmpty()) throw new IllegalArgumentException("组件安装任务缺少组件组");
         return groupKeys;
+    }
+
+    static InstallStep readinessStep(Path projectRoot) {
+        return InstallStep.script("require-component-cluster-ready", "验证基础集群实际就绪",
+                "kubemate_component", "primary_control_plane",
+                projectRoot.resolve("scripts/steps/components/require-component-cluster-ready.sh"),
+                "serial", 1, true, List.of(), List.of(), List.of(), "")
+                .withType(InstallStep.StepType.MAINTENANCE)
+                .withStage(new InstallStage("component_readiness", "验证组件操作前置条件", 1), 1);
     }
 
     private Set<String> installableGroups(InstallationSnapshotPayload snapshot, long clusterId) {

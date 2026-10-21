@@ -133,8 +133,11 @@ public class JobService {
     }
 
     public int recoverInterruptedJobs() {
-        List<Job> componentJobs = jobs.findByTypeAndStatusIn(
-                ComponentInstallationStateService.JOB_TYPE, List.of("pending", "running"));
+        List<Job> componentJobs = new java.util.ArrayList<>();
+        for (String type : List.of(ComponentInstallationStateService.JOB_TYPE,
+                "component_uninstall", "component_reinstall")) {
+            componentJobs.addAll(jobs.findByTypeAndStatusIn(type, List.of("pending", "running")));
+        }
         for (Job job : componentJobs) {
             job.markInterrupted();
             jobs.save(job);
@@ -159,7 +162,13 @@ public class JobService {
                 clusters.save(cluster);
             });
         }
-        return componentJobs.size() + installJobs.size() + resetJobs.size() + jobs.replaceStatus("running");
+        List<Job> restoreJobs = jobs.findByTypeAndStatusIn("restore", List.of("pending", "running"));
+        for (Job job : restoreJobs) {
+            job.markInterrupted();
+            jobs.save(job);
+        }
+        return componentJobs.size() + installJobs.size() + resetJobs.size() + restoreJobs.size()
+                + jobs.replaceStatus("running");
     }
 
     @EventListener(ApplicationReadyEvent.class)

@@ -191,9 +191,13 @@ remove_owned_file() {
 }
 
 manifest_target_allowed() {
+    if [[ "$1" =~ ^/etc/containerd/certs\.d/(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(:[0-9]+)?/hosts\.toml$ ]]; then
+        return 0
+    fi
     case "$1" in
         /etc/systemd/system/containerd.service|/etc/systemd/system/buildkit.service|\
-        /etc/systemd/system/buildkit.socket|/etc/containerd/config.toml|\
+        /etc/systemd/system/buildkit.socket|/etc/buildkit/buildkitd.toml|\
+        /etc/containerd/config.toml|\
         /etc/sysconfig/kubelet|"${HOME}/.kube/config") return 0 ;;
         *) return 1 ;;
     esac
@@ -222,6 +226,21 @@ preflight_replacement_manifest() {
         [ -z "${extra:-}" ] || fail "受管配置清单字段数量异常"
         [[ "${key}" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || fail "受管配置键不安全"
         manifest_target_allowed "${target}" || fail "受管配置目标不在白名单: ${target}"
+        if [[ "${target}" = /etc/containerd/certs.d/*/hosts.toml ]]; then
+            local authority="${target#/etc/containerd/certs.d/}"
+            authority="${authority%/hosts.toml}"
+            local registry_key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
+            [ "${key}" = "${registry_key}" ] && [ "${original}" = ABSENT ] \
+                || fail "外部仓库受管记录异常: ${target}"
+            [ "$(readlink -m -- "$(dirname "${target}")")" = "$(dirname "${target}")" ] \
+                || fail "外部仓库配置目录包含符号链接: ${target}"
+            if [ -e "${target}" ]; then
+                [ "$(head -n 1 "${target}")" = '# Managed by KubeFoundry external registry v0.3.3' ] \
+                    || fail "外部仓库受管标记缺失: ${target}"
+            fi
+        elif [[ "${key}" = containerd.external.* ]]; then
+            fail "外部仓库受管目标异常: ${target}"
+        fi
         [ -z "${seen_keys[${key}]:-}" ] || fail "受管配置清单包含重复键: ${key}"
         [ -z "${seen_targets[${target}]:-}" ] || fail "受管配置清单包含重复目标: ${target}"
         seen_keys["${key}"]=1
@@ -272,6 +291,9 @@ restore_replacement_manifest() {
         [ -f "${target}" ] && current="$(sha256sum "${target}" | awk '{print $1}')"
         if [ "${original}" = ABSENT ]; then
             [ -z "${current}" ] || rm -f -- "${target}"
+            if [[ "${key}" = containerd.external.* ]]; then
+                rmdir -- "$(dirname "${target}")" 2>/dev/null || true
+            fi
             continue
         fi
         [ "${current}" = "${original}" ] && continue
@@ -361,6 +383,41 @@ cleanup_registry() {
     remove_managed_directory "${KF_K8S_HOME}/04.registry"
 }
 
+cleanup_runtime_containers() {
+    local container_ids=""
+    local container_id
+    local containerd_active=0
+    local containerd_data_present=0
+
+    if systemctl is-active --quiet containerd 2>/dev/null; then
+        containerd_active=1
+    fi
+    if [ -n "${KF_CONTAINERD_ROOT:-}" ] && {
+        [ -e "${KF_CONTAINERD_ROOT}" ] || [ -L "${KF_CONTAINERD_ROOT}" ]
+    }; then
+        containerd_data_present=1
+    fi
+    if ! command -v nerdctl >/dev/null 2>&1; then
+        if [ "${containerd_active}" -eq 1 ] || [ "${containerd_data_present}" -eq 1 ]; then
+            fail "containerd 正在运行或数据目录仍存在但缺少 nerdctl，无法清理默认 namespace 容器"
+        fi
+        log_info "containerd 未运行或未安装，缺少 nerdctl，跳过默认 namespace 容器清理"
+        return 0
+    fi
+    if [ "${containerd_active}" -eq 0 ] && [ "${containerd_data_present}" -eq 0 ]; then
+        log_info "containerd 未运行且数据目录不存在，跳过默认 namespace 容器清理"
+        return 0
+    fi
+
+    if ! container_ids="$(nerdctl ps -aq)"; then
+        fail "查询默认 namespace 容器失败"
+    fi
+    while IFS= read -r container_id; do
+        [ -n "${container_id}" ] || continue
+        nerdctl rm -f "${container_id}" || fail "删除默认 namespace 容器失败: ${container_id}"
+    done <<< "${container_ids}"
+}
+
 require_safe_work_dir "${KF_K8S_HOME:-}"
 [[ ! -L "${KF_K8S_HOME}" ]] || fail "拒绝使用符号链接 Kubernetes 工作目录"
 resolved_work_dir=$(readlink -f -- "${KF_K8S_HOME}" 2>/dev/null || true)
@@ -376,8 +433,8 @@ kubeadm reset -f || fail "kubeadm reset 执行失败"
 systemctl stop kubelet || true
 
 cleanup_registry
+cleanup_runtime_containers
 
-# 删除 containerd 的容器记录前先释放 registry 名称，避免 nerdctl 遗留名称索引。
 if systemctl is-active --quiet containerd 2>/dev/null; then
     systemctl stop containerd || fail "无法停止 containerd，拒绝删除其数据目录"
 fi

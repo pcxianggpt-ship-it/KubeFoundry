@@ -9,6 +9,7 @@ import io.kubefoundry.job.EventService;
 import io.kubefoundry.job.Job;
 import io.kubefoundry.job.JobRepository;
 import io.kubefoundry.job.JobService;
+import io.kubefoundry.ssh.RemoteFilePolicy;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -27,6 +28,8 @@ public class PrecheckService {
     static final String CHECK_COMMAND = """
             set -o pipefail
             echo "__KF__USER=$(id -u 2>/dev/null || echo -1)"
+            echo "__KF__LOGIN_USER=${KF_SSH_LOGIN_UID:-unknown}"
+            echo "__KF__PRIVILEGE_MODE=${KF_SSH_PRIVILEGE_MODE:-unverified}"
             echo "__KF__OS=$(cat /etc/os-release 2>/dev/null | head -n 1 || uname -a)"
             echo "__KF__CPU=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 0)"
             echo "__KF__MEM=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
@@ -118,15 +121,19 @@ public class PrecheckService {
     }
 
     private JobService.NodeOutcome runPrecheck(long jobId, Cluster cluster, Node node) {
+        String pathCheck = RemoteFilePolicy.precheckCommand(settings.runtimeSettings(cluster, node).k8sHome());
         RemoteStepRunner.CommandOutcome command = runner.runCommandCapture(
-                jobId, cluster, node, "web-precheck-node-env", CHECK_COMMAND, Duration.ofSeconds(60));
+                jobId, cluster, node, "web-precheck-node-env", CHECK_COMMAND + pathCheck, Duration.ofSeconds(60));
         Job job = jobs.findById(jobId).orElseThrow();
         if (command.exitCode() != 0) {
-            PrecheckCheck ssh = new PrecheckCheck("ssh", "SSH 连通性", "error", "fail",
-                    "SSH 连接失败", command.stderr().isBlank() ? command.stdout() : command.stderr());
-            persist(jobId, cluster, job, node, ssh);
+            String detail = command.stderr().isBlank() ? command.stdout() : command.stderr();
+            boolean privilege = detail.contains("免密 sudo") || detail.contains("实际 UID");
+            PrecheckCheck check = new PrecheckCheck(privilege ? "user" : "ssh",
+                    privilege ? "root 执行权限" : "SSH 连通性", "error", "fail",
+                    privilege ? "root 执行权限校验失败" : "SSH 连接失败", detail);
+            persist(jobId, cluster, job, node, check);
             return new JobService.NodeOutcome(false, command.exitCode(),
-                    "预检查失败: SSH 连接失败", command.logPath());
+                    "预检查失败: " + check.message(), command.logPath());
         }
 
         Map<String, String> values = parseMarkers(command.stdout());
@@ -170,10 +177,17 @@ public class PrecheckService {
         List<PrecheckCheck> checks = new ArrayList<>();
         checks.add(new PrecheckCheck("ssh", "SSH 连通性", "error", "pass",
                 "SSH 连接成功", ""));
-        boolean root = "0".equals(values.get("USER"));
-        checks.add(new PrecheckCheck("user", "用户权限", "warning",
-                root ? "pass" : "warning", root ? "root 用户" : "非 root 用户",
-                values.getOrDefault("USER", "")));
+        String mode = values.getOrDefault("PRIVILEGE_MODE", "unverified");
+        boolean root = "0".equals(values.get("USER")) && List.of("root", "sudo").contains(mode);
+        checks.add(new PrecheckCheck("user", "root 执行权限", "error", root ? "pass" : "fail",
+                root ? ("sudo".equals(mode) ? "非 root 登录，已验证免密 sudo root 执行权限" : "已验证 root 执行权限")
+                        : "未获得已验证的 root 执行权限",
+                "登录 UID=" + values.getOrDefault("LOGIN_USER", "unknown") + "; 执行 UID="
+                        + values.getOrDefault("USER", "unknown") + "; 方式=" + mode));
+        boolean safePath = "pass".equals(values.get("WORK_PATH"));
+        checks.add(new PrecheckCheck("work_path", "安装工作目录", "error", safePath ? "pass" : "fail",
+                safePath ? "工作目录父路径检查通过" : "工作目录父路径检查未通过",
+                values.getOrDefault("WORK_PATH_DETAIL", safePath ? "" : "未获得路径检查结果")));
         checks.add(new PrecheckCheck("os", "操作系统版本", "info", "pass",
                 (os.type() + " " + os.version()).trim(), values.getOrDefault("OS", "")));
         String arch = normalizeArch(values.get("ARCH"));

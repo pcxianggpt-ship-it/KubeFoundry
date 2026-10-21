@@ -170,3 +170,185 @@ kf_replace_managed_block() {
     chown "${owner}:${group}" "${temporary}"
     mv -f "${temporary}" "${target}"
 }
+
+# 外部仓库输入仅接受 origin<TAB>skip_verify，每行一项；不执行或展开输入。
+kf_validate_external_registries() {
+    local builtin_ip="${1:-}" builtin_port="${2:-5000}" line address skip_verify extra
+    local authority host port label ipv6 group count compressed
+    local -a groups=() labels=()
+    local -A seen=()
+    KF_EXTERNAL_REGISTRY_ADDRESSES=()
+    KF_EXTERNAL_REGISTRY_AUTHORITIES=()
+    KF_EXTERNAL_REGISTRY_SKIP_VERIFY=()
+    KF_EXTERNAL_REGISTRY_COUNT=0
+    [ -n "${KF_EXTERNAL_REGISTRIES:-}" ] || return 0
+    while IFS= read -r line; do
+        [[ "${line}" == *$'\t'* && "${line}" != *$'\r'* ]] || return 1
+        IFS=$'\t' read -r address skip_verify extra <<< "${line}"
+        [ "${line}" = "${address}"$'\t'"${skip_verify}" ] || return 1
+        [[ "${skip_verify}" = true || "${skip_verify}" = false ]] || return 1
+        [[ "${address}" =~ ^https?:// ]] || return 1
+        authority="${address#*://}"
+        [[ "${authority}" =~ ^(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(:([0-9]{1,5}))?$ ]] || return 1
+        host="${BASH_REMATCH[1]}"
+        port="${BASH_REMATCH[3]:-}"
+        if [ -n "${port}" ]; then
+            (( 10#${port} >= 1 && 10#${port} <= 65535 )) || return 1
+            [ "${port}" = "$((10#${port}))" ] || return 1
+        fi
+        if [[ "${host}" = \[* ]]; then
+            ipv6="${host:1:${#host}-2}"
+            [[ "${ipv6}" == *:* && "${ipv6}" != *:::* ]] || return 1
+            [[ "${ipv6}" != :* || "${ipv6}" = ::* ]] || return 1
+            [[ "${ipv6}" != *: || "${ipv6}" = *:: ]] || return 1
+            compressed=0
+            if [[ "${ipv6}" == *::* ]]; then
+                compressed=1
+                [[ "${ipv6#*::}" != *::* ]] || return 1
+            else
+                [[ "${ipv6}" != :* && "${ipv6}" != *: ]] || return 1
+            fi
+            count=0
+            IFS=: read -ra groups <<< "${ipv6}"
+            for group in "${groups[@]}"; do
+                [ -n "${group}" ] || continue
+                [[ "${group}" =~ ^[0-9a-f]{1,4}$ ]] || return 1
+                count=$((count + 1))
+            done
+            if [ "${compressed}" -eq 1 ]; then [ "${count}" -lt 8 ] || return 1
+            else [ "${count}" -eq 8 ] || return 1; fi
+        else
+            [ "${#host}" -le 253 ] && [[ "${host}" != *. && "${host}" != *..* ]] || return 1
+            IFS=. read -ra labels <<< "${host}"
+            for label in "${labels[@]}"; do
+                [ "${#label}" -le 63 ] && [[ "${label}" != -* && "${label}" != *- ]] || return 1
+            done
+            if [[ "${host}" =~ ^[0-9.]+$ ]]; then
+                [ "${#labels[@]}" -eq 4 ] || return 1
+                for label in "${labels[@]}"; do
+                    [ "${#label}" -le 3 ] && (( 10#${label} <= 255 )) || return 1
+                    [ "${label}" = "$((10#${label}))" ] || return 1
+                done
+            fi
+        fi
+        [[ "${address}" != http://* || "${skip_verify}" = false ]] || return 1
+        [[ "${authority}" != "${builtin_ip}:${builtin_port}" && "${authority}" != registry:5000 \
+            && "${authority}" != "${builtin_ip}:5000" ]] || return 1
+        [ -z "${seen[${authority}]:-}" ] || return 1
+        seen["${authority}"]=1
+        KF_EXTERNAL_REGISTRY_ADDRESSES+=("${address}")
+        KF_EXTERNAL_REGISTRY_AUTHORITIES+=("${authority}")
+        KF_EXTERNAL_REGISTRY_SKIP_VERIFY+=("${skip_verify}")
+        KF_EXTERNAL_REGISTRY_COUNT=$((KF_EXTERNAL_REGISTRY_COUNT + 1))
+        [ "${KF_EXTERNAL_REGISTRY_COUNT}" -le 64 ] || return 1
+    done <<< "${KF_EXTERNAL_REGISTRIES}"
+}
+
+kf_external_registry_config() {
+    local address="$1" skip_verify="$2"
+    printf '%s\n' '# Managed by KubeFoundry external registry v0.3.3' \
+        "server = \"${address}\"" '' "[host.\"${address}\"]" \
+        '  capabilities = ["pull", "resolve", "push"]' || return 1
+    if [[ "${address}" = https://* ]]; then
+        printf '  skip_verify = %s\n' "${skip_verify}"
+    fi
+}
+
+kf_install_external_registries() {
+    local certs_dir="$1" builtin_ip="$2" builtin_port="$3" index authority target key directory
+    local temporary old_key old_target original backup managed mode uid gid extra current
+    local -A desired=()
+    kf_validate_external_registries "${builtin_ip}" "${builtin_port}" || return 1
+    # 不允许 certs.d 或其任一父目录通过符号链接跳出受管范围。
+    directory="${certs_dir}"
+    while [ "${directory}" != / ]; do
+        [ ! -L "${directory}" ] || return 1
+        directory="$(dirname "${directory}")"
+    done
+    kf_prepare_state_directory || return 1
+    for ((index=0; index<KF_EXTERNAL_REGISTRY_COUNT; index++)); do
+        authority="${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}"
+        target="${certs_dir}/${authority}/hosts.toml"
+        directory="${certs_dir}/${authority}"
+        [ ! -L "${directory}" ] && { [ ! -e "${directory}" ] || [ -d "${directory}" ]; } || return 1
+        key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
+        desired["${key}"]=1
+        kf_require_owned_or_absent "${target}" '# Managed by KubeFoundry external registry v0.3.3' || return 1
+        if [ -e "${target}" ]; then
+            _kf_manifest_line "${key}" >/dev/null || return 1
+        fi
+    done
+    # 移除上次配置但本次不再需要的仓库，仅接受原始不存在且校验和未变的清单记录。
+    while IFS=$'\t' read -r old_key old_target original backup managed mode uid gid extra; do
+        [[ "${old_key}" = containerd.external.* ]] || continue
+        authority="${old_target#"${certs_dir}/"}"
+        authority="${authority%/hosts.toml}"
+        [[ "${authority}" != */* && "${authority}" != . && "${authority}" != .. ]] || return 1
+        [ "${old_target}" = "${certs_dir}/${authority}/hosts.toml" ] || return 1
+        key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
+        [ "${old_key}" = "${key}" ] && [ "${original}" = ABSENT ] && [ "${backup}" = - ] \
+            && [ "${mode}" = - ] && [ "${uid}" = - ] && [ "${gid}" = - ] && [ -z "${extra:-}" ] || return 1
+        [ ! -L "${certs_dir}/${authority}" ] || return 1
+        if [ -n "${desired[${key}]:-}" ] && [ "${managed}" = PENDING ]; then continue; fi
+        [[ "${managed}" =~ ^[0-9a-f]{64}$ ]] || return 1
+        if [ -e "${old_target}" ] || [ -L "${old_target}" ]; then
+            kf_require_owned_or_absent "${old_target}" '# Managed by KubeFoundry external registry v0.3.3' || return 1
+            current="$(kf_sha256 "${old_target}")"
+            [ "${current}" = "${managed}" ] || return 1
+        else
+            [ -z "${desired[${key}]:-}" ] || return 1
+        fi
+    done < "${KF_MANAGED_MANIFEST}"
+    for ((index=0; index<KF_EXTERNAL_REGISTRY_COUNT; index++)); do
+        authority="${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}"
+        target="${certs_dir}/${authority}/hosts.toml"
+        key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
+        temporary="$(mktemp)" || return 1
+        kf_external_registry_config "${KF_EXTERNAL_REGISTRY_ADDRESSES[index]}" \
+            "${KF_EXTERNAL_REGISTRY_SKIP_VERIFY[index]}" > "${temporary}" \
+            || { rm -f -- "${temporary}"; return 1; }
+        if ! kf_install_replacement "${temporary}" "${target}" "${key}" 0644; then
+            rm -f -- "${temporary}"
+            return 1
+        fi
+        rm -f -- "${temporary}"
+    done
+    while IFS=$'\t' read -r old_key old_target _; do
+        [[ "${old_key}" = containerd.external.* ]] || continue
+        [ -z "${desired[${old_key}]:-}" ] || continue
+        rm -f -- "${old_target}" || return 1
+        rmdir -- "$(dirname "${old_target}")" 2>/dev/null || true
+    done < "${KF_MANAGED_MANIFEST}"
+    temporary="${KF_MANAGED_MANIFEST}.external.$$"
+    awk -F '\t' '$1 !~ /^containerd.external\./ { print }' "${KF_MANAGED_MANIFEST}" > "${temporary}" || return 1
+    for key in "${!desired[@]}"; do
+        _kf_manifest_line "${key}" >> "${temporary}" || { rm -f -- "${temporary}"; return 1; }
+    done
+    chmod 0600 "${temporary}" && mv -f -- "${temporary}" "${KF_MANAGED_MANIFEST}"
+}
+
+kf_verify_external_registries() {
+    local certs_dir="$1" builtin_ip="$2" builtin_port="$3" index authority target key line current
+    local -A desired=()
+    kf_validate_external_registries "${builtin_ip}" "${builtin_port}" || return 1
+    [ "$(readlink -m -- "${certs_dir}")" = "${certs_dir}" ] || return 1
+    for ((index=0; index<KF_EXTERNAL_REGISTRY_COUNT; index++)); do
+        authority="${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}"
+        target="${certs_dir}/${authority}/hosts.toml"
+        [ "$(readlink -m -- "$(dirname "${target}")")" = "$(dirname "${target}")" ] || return 1
+        [ -f "${target}" ] && [ ! -L "${target}" ] || return 1
+        cmp -s "${target}" <(kf_external_registry_config "${KF_EXTERNAL_REGISTRY_ADDRESSES[index]}" \
+            "${KF_EXTERNAL_REGISTRY_SKIP_VERIFY[index]}") || return 1
+        key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
+        desired["${key}"]=1
+        line="$(_kf_manifest_line "${key}")" || return 1
+        current="$(kf_sha256 "${target}")"
+        [ "${line}" = "${key}"$'\t'"${target}"$'\tABSENT\t-\t'"${current}"$'\t-\t-\t-' ] || return 1
+    done
+    if [ -f "${KF_MANAGED_MANIFEST}" ]; then
+        while IFS=$'\t' read -r key _; do
+            [[ "${key}" = containerd.external.* ]] || continue
+            [ -n "${desired[${key}]:-}" ] || return 1
+        done < "${KF_MANAGED_MANIFEST}"
+    fi
+}

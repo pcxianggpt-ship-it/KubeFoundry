@@ -13,6 +13,13 @@ public record RuntimeSettings(
         paths = paths == null ? Map.of() : Map.copyOf(paths);
         env = env == null ? Map.of() : Map.copyOf(env);
         advanced = advanced == null ? Map.of() : Map.copyOf(advanced);
+        if (advanced.containsKey("external_registries")) {
+            Map<String, Object> normalized = new java.util.LinkedHashMap<>(advanced);
+            List<ExternalRegistry> external = ExternalRegistry.parse(advanced.get("external_registries"));
+            if (external.isEmpty()) normalized.remove("external_registries");
+            else normalized.put("external_registries", ExternalRegistry.configuration(external));
+            advanced = Map.copyOf(normalized);
+        }
     }
 
     public String path(String key) {
@@ -46,6 +53,10 @@ public record RuntimeSettings(
 
     public String envValue(String key) {
         return env.getOrDefault(key, "");
+    }
+
+    public List<ExternalRegistry> externalRegistries() {
+        return ExternalRegistry.parse(advanced.getOrDefault("external_registries", List.of()));
     }
 
     public boolean dualStackEnabled() {

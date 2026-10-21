@@ -31,7 +31,7 @@ verify_script() {
     if grep -Eq 'verify-lib\.sh|verify_step|scripts/lib/verify\.sh' "${script}"; then
         fail "验证脚本仍依赖公共验证库: ${script}"
     fi
-    if grep -Eq 'PROJECT_ROOT|config\.sh|ssh_exec|(^|[^[:alnum:]_])ssh[[:space:]]' "${script}"; then
+    if grep -Eq 'PROJECT_ROOT|(^|[[:space:]/])config\.sh|ssh_exec|(^|[^[:alnum:]_])ssh[[:space:]]' "${script}"; then
         fail "验证脚本含控制端依赖或嵌套 SSH: ${script}"
     fi
     if grep -Eq '(^|[;&|[:space:]])(read|select)[[:space:]]' "${script}"; then

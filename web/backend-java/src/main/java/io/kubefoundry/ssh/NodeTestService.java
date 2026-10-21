@@ -34,6 +34,12 @@ public class NodeTestService {
     private final NodeTestRunner runner;
     private final ObjectProvider<AesGcmCredentialCipher> cipherProvider;
     private final ConcurrentMap<Long, Object> admissionLocks = new ConcurrentHashMap<>();
+    private io.kubefoundry.installer.InstallerAdmission installerAdmission;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void installerAdmission(io.kubefoundry.installer.InstallerAdmission admission) {
+        installerAdmission = admission;
+    }
 
     public NodeTestService(
             ClusterRepository clusters,
@@ -55,6 +61,11 @@ public class NodeTestService {
     }
 
     public long startClusterTest(long clusterId, boolean failedOnly) {
+        return installerAdmission == null ? startClusterTestLocked(clusterId, failedOnly)
+                : installerAdmission.submitNodeTest(clusterId, () -> startClusterTestLocked(clusterId, failedOnly));
+    }
+
+    private long startClusterTestLocked(long clusterId, boolean failedOnly) {
         ClusterKeyMaterial key = clusterKeys.getOrCreate(clusterId);
         synchronized (admissionLockFor(clusterId)) {
             Cluster cluster = requireCluster(clusterId);
@@ -82,6 +93,13 @@ public class NodeTestService {
     }
 
     public long startNodeTest(long nodeId) {
+        if (installerAdmission == null) return startNodeTestLocked(nodeId);
+        Node initial = nodes.findById(nodeId)
+                .orElseThrow(() -> new IllegalArgumentException("节点不存在: " + nodeId));
+        return installerAdmission.submitNodeTest(initial.getCluster().getId(), () -> startNodeTestLocked(nodeId));
+    }
+
+    private long startNodeTestLocked(long nodeId) {
         Node initial = nodes.findById(nodeId)
                 .orElseThrow(() -> new IllegalArgumentException("节点不存在: " + nodeId));
         long clusterId = initial.getCluster().getId();
@@ -165,7 +183,7 @@ public class NodeTestService {
 
     private void updatePhase(
             long jobId, long nodeId, long expectedConfigVersion, String phase) {
-        if (!List.of("password_connecting", "key_installing", "key_verifying").contains(phase)) {
+        if (!List.of("password_connecting", "key_installing", "key_verifying", "privilege_verifying").contains(phase)) {
             throw new IllegalArgumentException("未知节点测试阶段: " + phase);
         }
         if (nodes.updateTestPhaseIfConfigurationUnchanged(
@@ -286,6 +304,7 @@ public class NodeTestService {
             case "password_connecting" -> "密码连接阶段";
             case "key_installing" -> "密钥安装阶段";
             case "key_verifying" -> "密钥验证阶段";
+            case "privilege_verifying" -> "root 执行权限校验阶段";
             default -> "节点测试阶段";
         };
     }

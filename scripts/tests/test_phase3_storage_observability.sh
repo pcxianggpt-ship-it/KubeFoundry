@@ -46,6 +46,7 @@ fi
 if [ "${1:-}" = apply ] && [ "${2:-}" = -k ]; then
     cp "${3}/minio-resources-patch.yaml" "${KF_STORAGE_MINIO_PATCH}"
     cp "${3}/tenant.yaml" "${KF_STORAGE_MINIO_SOURCE}"
+    cp "${3}/kustomization.yaml" "${KF_STORAGE_MINIO_PATCH}.kustomization"
     printf '%s\n' "$3" > "${KF_STORAGE_MINIO_RENDER_DIR}"
     if [ -n "${KF_STORAGE_KUSTOMIZE_BIN:-}" ]; then
         "${KF_STORAGE_KUSTOMIZE_BIN}" kustomize "$3" > "${KF_STORAGE_MINIO_RENDERED}"
@@ -63,6 +64,12 @@ case "$*" in
   *"get pvc -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"--no-headers"*) printf 'data-0 Bound pv-0 20Gi RWO openebs-hostpath\ndata-1 Bound pv-1 20Gi RWO openebs-hostpath\ndata-2 Bound pv-2 20Gi RWO openebs-hostpath\ndata-3 Bound pv-3 20Gi RWO openebs-hostpath\n' ;;
   *"get pvc -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"jsonpath"*) printf '20Gi\n20Gi\n20Gi\n20Gi\n' ;;
   *"get service kubemate-minio-hl"*) printf 'service/kubemate-minio-hl\n' ;;
+  *"get secret kubemate-minio-env"*"--ignore-not-found"*)
+    case "${KF_STORAGE_MINIO_SECRET_MODE:-absent}" in
+      existing) printf 'kubemate-minio-env|kubefoundry|storage_observability|present' ;;
+      conflict) printf 'kubemate-minio-env|other|storage_observability|present' ;;
+      query_failed) exit 1 ;;
+    esac ;;
   *"get secret kubemate-minio-env"*) printf 'export MINIO_ROOT_USER="test-user"\nexport MINIO_ROOT_PASSWORD="test-password"\n' ;;
   *"get pvc --selector v1.min.io/tenant=kubemate-minio"*) printf 'data-0 Bound pv-0 1Gi RWO openebs-hostpath\ndata-1 Bound pv-1 1Gi RWO openebs-hostpath\ndata-2 Bound pv-2 1Gi RWO openebs-hostpath\ndata-3 Bound pv-3 1Gi RWO openebs-hostpath\n' ;;
   *"get pods --selector v1.min.io/tenant=kubemate-minio"*) printf 'minio-0 1/1 Running\nminio-1 1/1 Running\nminio-2 1/1 Running\nminio-3 1/1 Running\n' ;;
@@ -185,6 +192,19 @@ run_group minio 49-install-minio.sh
 bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
 [ ! -d "$(cat "${KF_STORAGE_MINIO_RENDER_DIR}")" ]
 cmp "${KF_COMPONENT_RESOURCE_DIR}/tenant.yaml" "${KF_STORAGE_MINIO_SOURCE}"
+# 保留凭据的重装不得再生成 Secret；冲突和查询失败须在首次 apply 前拒绝。
+KF_STORAGE_MINIO_SECRET_MODE=existing bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
+! grep -q '^secretGenerator:' "${KF_STORAGE_MINIO_PATCH}.kustomization"
+for secret_mode in conflict query_failed; do
+    prior_apply_count=$(grep -c '^apply ' "${KF_STORAGE_KUBECTL_LOG}")
+    if KF_STORAGE_MINIO_SECRET_MODE="$secret_mode" bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
+            >"${TMP}/secret-error.log" 2>&1; then
+        printf 'MinIO Secret 冲突或查询失败未拒绝\n' >&2
+        exit 1
+    fi
+    [ "$(grep -c '^apply ' "${KF_STORAGE_KUBECTL_LOG}")" = "$prior_apply_count" ]
+    ! grep -q 'test-password' "${TMP}/secret-error.log"
+done
 if KF_STORAGE_MINIO_APPLY_EXIT=1 bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
         >/dev/null 2>&1; then
     printf 'MinIO apply 失败未正确返回\n' >&2

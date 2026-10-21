@@ -72,6 +72,7 @@ class JobEventApiTest {
                         .header("Last-Event-ID", first.getId()))
                 .andExpect(request().asyncStarted())
                 .andReturn();
+        started.getAsyncResult(5_000);
         MvcResult completed = mvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("text/event-stream"))
@@ -105,6 +106,8 @@ class JobEventApiTest {
                 .andExpect(request().asyncStarted())
                 .andReturn();
 
+        started.getAsyncResult(5_000);
+
         List<Long> replayedIds = started.getResponse().getContentAsString().lines()
                 .filter(line -> line.startsWith("id:"))
                 .map(line -> Long.parseLong(line.substring(3).trim()))
@@ -129,6 +132,7 @@ class JobEventApiTest {
         eventIds.add(events.publish(job.getId(), "step.status", Map.of("step_id", 18, "status", "success")).getId());
         eventIds.add(events.publish(job.getId(), "job.status", Map.of("status", "success")).getId());
 
+        started.getAsyncResult(5_000);
         MvcResult completed = mvc.perform(asyncDispatch(started)).andExpect(status().isOk()).andReturn();
         List<Long> replayedIds = completed.getResponse().getContentAsString().lines()
                 .filter(line -> line.startsWith("id:"))
@@ -147,6 +151,7 @@ class JobEventApiTest {
         Thread.sleep(80);
         events.publish(job.getId(), "job.status", Map.of("status", "success"));
 
+        started.getAsyncResult(5_000);
         MvcResult completed = mvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk())
                 .andReturn();

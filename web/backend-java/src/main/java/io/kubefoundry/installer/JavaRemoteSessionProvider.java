@@ -9,8 +9,10 @@ import io.kubefoundry.ssh.SshClientFactory;
 import io.kubefoundry.ssh.SshCommandResult;
 import io.kubefoundry.ssh.SshConnectionSpec;
 import io.kubefoundry.ssh.SshSession;
+import io.kubefoundry.ssh.SshService;
 import java.time.Duration;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Component
 public class JavaRemoteSessionProvider implements RemoteSessionProvider {
@@ -20,11 +22,19 @@ public class JavaRemoteSessionProvider implements RemoteSessionProvider {
 
     private final ClusterKeyService clusterKeys;
     private final HostFingerprintVerifier fingerprints;
+    private final SshService ssh;
 
     public JavaRemoteSessionProvider(
             ClusterKeyService clusterKeys, HostFingerprintVerifier fingerprints) {
+        this(clusterKeys, fingerprints, new SshService());
+    }
+
+    @Autowired
+    public JavaRemoteSessionProvider(ClusterKeyService clusterKeys, HostFingerprintVerifier fingerprints,
+            SshService ssh) {
         this.clusterKeys = clusterKeys;
         this.fingerprints = fingerprints;
+        this.ssh = ssh;
     }
 
     @Override
@@ -39,6 +49,8 @@ public class JavaRemoteSessionProvider implements RemoteSessionProvider {
         try (SshClientFactory clients = new SshClientFactory(
                 fingerprints.forNode(node.getId(), node.getHostname(), configVersion));
              SshSession session = clients.connectWithKey(spec, key.keyPair())) {
+            ssh.requireRootAccess(session);
+            if (cluster.getKubernetesWorkDir() != null) session.workDirectory(cluster.getKubernetesWorkDir());
             return work.apply(session);
         }
     }

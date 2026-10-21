@@ -16,3 +16,4 @@
 *.java text eol=lf
 *.xml text eol=lf
 *.sql text eol=lf
+tools/etcd-LICENSE text eol=lf
