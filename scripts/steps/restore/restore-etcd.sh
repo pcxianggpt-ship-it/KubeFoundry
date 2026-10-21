@@ -13,19 +13,34 @@ umask 077
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 phase() { printf '[INFO] ETCD_RESTORE_PHASE=%s\n' "$1"; }
 safe_dir() {
-    local path="$1" current='' part mode
+    local path="$1" policy="${2:-root}" current='' part mode owner logical allow_login=0
     local -a parts
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "目录路径不安全"
+    if [ "$policy" = work ] && [ -n "$work_root" ] && [[ "$path/" = "$work_root/"* ]]; then
+        allow_login=1
+    fi
     IFS=/ read -r -a parts <<< "$path"
     for part in "${parts[@]}"; do
         [ -n "$part" ] || continue
         [[ "$part" != . && "$part" != .. ]] || fail "目录含越界片段"
         current="${current}/${part}"
         [ -d "$current" ] && [ ! -L "$current" ] || fail "目录不存在或包含符号链接: $current"
-        [ "$(stat -c %u -- "$current")" = 0 ] || fail "目录必须属于 root: $current"
+        owner=$(stat -c %u -- "$current")
+        if [ "$owner" != 0 ]; then
+            # 仅放行原工作目录及其父链；数据目录、暂存目录及其子目录仍必须属于 root。
+            [ "$allow_login" = 1 ] && [ "$owner" = "$login_uid" ] \
+                && [[ "$work_root/" = "$current/"* ]] \
+                || fail "目录必须属于 root 或原工作目录的已验证登录账号: $current"
+            logical=${current#"${root:-}"}
+            case "$logical" in
+                /etc|/etc/*|/usr|/usr/*|/var|/var/*|/root|/root/*|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/lib64|/lib64/*|/boot|/boot/*)
+                    fail "系统目录必须属于 root: $current" ;;
+            esac
+        fi
         mode=$(stat -c %a -- "$current")
         if (( (8#${mode} & 0022) != 0 )); then
-            [ "$current" = /tmp ] && (( (8#${mode} & 01000) != 0 )) || fail "目录允许非 root 写入: $current"
+            [ "$current" = /tmp ] && [ "$owner" = 0 ] && (( (8#${mode} & 01000) != 0 )) \
+                || fail "目录允许组或其他账号写入: $current"
         fi
     done
 }
@@ -98,6 +113,17 @@ if [ "$action" = list ]; then
 fi
 
 phase preflight
+# UID 由 SSH 会话在提权前验证并注入，不根据 sudo 后的 UID 或目录属主推断。
+login_uid=${KF_SSH_LOGIN_UID:-0}
+[[ "$login_uid" =~ ^(0|[1-9][0-9]{0,9})$ ]] && [ "$login_uid" -le 4294967294 ] \
+    || fail "已验证登录 UID 无效"
+work_root=${KF_RESTORE_WORK_DIR:-}
+if [ -n "$work_root" ]; then
+    [[ "$work_root" =~ ^/[A-Za-z0-9._/-]+$ ]] && [ "$work_root" != / ] \
+        || fail "原安装工作目录无效"
+    safe_dir "$work_root" work
+    [ "$(realpath -e -- "$work_root")" = "$work_root" ] || fail "原安装工作目录含重定向"
+fi
 safe_dir "$backup_dir"
 [ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
 [[ "${KF_RESTORE_JOB_ID:-}" =~ ^[1-9][0-9]*$ ]] || fail "缺少受管恢复任务 ID"
@@ -185,8 +211,9 @@ data=$(yq -r '.spec.volumes[] | select(.name == "etcd-data") | .hostPath.path' "
 mount=$(yq -r '.spec.containers[] | select(.name == "etcd") | .volumeMounts[] | select(.name == "etcd-data") | .mountPath' "$manifest")
 [ "$container_data" = "$mount" ] || fail "etcd 数据卷与运行参数不一致"
 [ "$data" = "${KF_RESTORE_ETCD_DATA_DIR:-}" ] || fail "etcd 数据目录与原安装快照不一致"
-safe_dir "$data"
-safe_dir "$(dirname "$data")"
+safe_dir "$data" work
+[ "$(stat -c %u -- "$data")" = 0 ] || fail "etcd 数据目录必须属于 root: $data"
+safe_dir "$(dirname "$data")" work
 if mountpoint -q -- "$data"; then fail "etcd 数据目录是挂载点，不能安全原子切换"; fi
 [ "$(stat -c %d "$data")" = "$(stat -c %d "$(dirname "$data")")" ] || fail "etcd 数据目录与父目录不在同一文件系统"
 available_kb=$(df -Pk "$(dirname "$data")" | awk 'NR==2 {print $4}')
@@ -277,6 +304,7 @@ evidence="$evidence_parent/job-$KF_RESTORE_JOB_ID"
 mkdir -m 0700 "$evidence"
 mkdir -m 0700 "$evidence/manifests"
 staging=$(mktemp -d -- "$(dirname "$data")/.kubefoundry-etcd-restore.${KF_RESTORE_JOB_ID}.XXXXXXXXXX")
+safe_dir "$staging" work
 old="${data}.before-restore-${KF_RESTORE_JOB_ID}"
 [ ! -e "$old" ] && [ ! -L "$old" ] || fail "原数据保留目录已存在"
 paused=0
@@ -372,7 +400,7 @@ etcd_tool snapshot restore "$snapshot_input" \
     --data-dir="$new_data" --name="$member" --initial-cluster="$cluster" \
     --initial-advertise-peer-urls="$peer" --initial-cluster-token="kubefoundry-restore-${KF_RESTORE_JOB_ID}" \
     --bump-revision=1000000000000 --mark-compacted > "$evidence/restore.txt" 2>&1
-safe_dir "$staging/new/member"
+safe_dir "$staging/new/member" work
 [ -s "$staging/new/member/snap/db" ] || fail "新 etcd 数据目录未完整生成；原数据未改动"
 # 暂停前最后一次核对被固定的快照和静态清单。
 [ "$(validate_backup "$KF_RESTORE_BACKUP_ID")" = "$details" ] || fail "恢复准备期间备份发生变化"

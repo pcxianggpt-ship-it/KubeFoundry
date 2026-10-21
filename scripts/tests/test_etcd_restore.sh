@@ -124,15 +124,18 @@ case "$*" in
         done
         mkdir -p "$data/member/snap"
         printf 'restored-data\n' > "$data/member/snap/db"
+        if [ "${KF_TEST_LOGIN_OWNED_NEW_DATA:-0}" = 1 ]; then chown 1000 "$data"; fi
         ;;
 esac
 EOF
 chmod 0755 "$TMP/bin/"*
 
 fixture() {
-    local name="$1" cert component
+    local name="$1" work="${2:-data/k8s}" cert component
     export KF_SYSTEM_ROOT="$TMP/$name"
-    export KF_RESTORE_ETCD_DATA_DIR="$KF_SYSTEM_ROOT/data/k8s/etcd_root"
+    export KF_RESTORE_WORK_DIR="$KF_SYSTEM_ROOT/$work"
+    export KF_RESTORE_ETCD_DATA_DIR="$KF_RESTORE_WORK_DIR/etcd_root"
+    export KF_SSH_LOGIN_UID=0
     export KF_RESTORE_ETCDUTL="$KF_SYSTEM_ROOT/tools/etcdutl"
     rm -rf -- "$KF_TEST_STATE"
     mkdir "$KF_TEST_STATE"
@@ -140,7 +143,8 @@ fixture() {
     for component in etcd kube-apiserver kube-controller-manager kube-scheduler; do
         touch "$KF_TEST_STATE/$component.running"
     done
-    mkdir -p "$KF_SYSTEM_ROOT"/{etc/kubernetes/manifests,etc/kubernetes/pki/etcd,var/lib/kubelet,proc/4321,var/backups/kubefoundry/etcd,run,tools,data/k8s/etcd_root}
+    mkdir -p "$KF_SYSTEM_ROOT"/{etc/kubernetes/manifests,etc/kubernetes/pki/etcd,var/lib/kubelet,proc/4321,var/backups/kubefoundry/etcd,run,tools}
+    mkdir -p "$KF_RESTORE_ETCD_DATA_DIR"
     printf '/usr/local/bin/kubelet\0--config=/var/lib/kubelet/config.yaml\0' > "$KF_SYSTEM_ROOT/proc/4321/cmdline"
     printf 'staticPodPath: /etc/kubernetes/manifests\n' > "$KF_SYSTEM_ROOT/var/lib/kubelet/config.yaml"
     chmod 0700 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
@@ -214,6 +218,102 @@ unchanged
 if KF_TEST_TOOL_VERSION=3.5.16 restore; then exit 1; fi
 unchanged
 if KF_TEST_RESTORE_FAIL=1 restore; then exit 1; fi
+unchanged
+
+for home_mode in 0700 0755; do
+    fixture "login_home_$home_mode" home/app1/k8s_install
+    chown 1000 "$KF_SYSTEM_ROOT/home/app1"
+    chmod "$home_mode" "$KF_SYSTEM_ROOT/home/app1"
+    export KF_SSH_LOGIN_UID=1000
+    KF_RESTORE_ACTION=preflight restore
+    unchanged
+    restore
+    grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
+    grep -Fxq original-data "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101/original"
+    [ "$(stat -c %u "$KF_RESTORE_ETCD_DATA_DIR")" = 0 ]
+    [ "$(stat -c %u "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101")" = 0 ]
+    KF_RESTORE_ACTION=verify restore
+    grep -Fq 'ETCD_RESTORE_PHASE=verified' "$TMP/result.log"
+done
+
+fixture login_work_root home/app1/k8s_install
+chown 1000 "$KF_SYSTEM_ROOT/home/app1" "$KF_RESTORE_WORK_DIR"
+export KF_SSH_LOGIN_UID=1000
+KF_RESTORE_ACTION=preflight restore
+unchanged
+if KF_TEST_ETCD_FAIL=1 restore; then exit 1; fi
+grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = rolled_back ]
+
+fixture untrusted_home home/app1/k8s_install
+chown 1000 "$KF_SYSTEM_ROOT/home/app1"
+# root 登录或缺失已验证 UID 时，不采信 SUDO_UID 或目录属主。
+if KF_RESTORE_ACTION=preflight restore; then exit 1; fi
+unchanged
+if (unset KF_SSH_LOGIN_UID; SUDO_UID=1000 KF_RESTORE_ACTION=preflight restore); then exit 1; fi
+unchanged
+export KF_SSH_LOGIN_UID=1000
+chown 1001 "$KF_SYSTEM_ROOT/home/app1"
+if restore; then exit 1; fi
+unchanged
+chown 1000 "$KF_SYSTEM_ROOT/home/app1"
+chmod 0770 "$KF_SYSTEM_ROOT/home/app1"
+if restore; then exit 1; fi
+unchanged
+chmod 0700 "$KF_SYSTEM_ROOT/home/app1"
+if KF_SSH_LOGIN_UID=bad restore; then exit 1; fi
+unchanged
+
+fixture login_owned_data home/app1/k8s_install
+chown 1000 "$KF_SYSTEM_ROOT/home/app1" "$KF_RESTORE_ETCD_DATA_DIR"
+export KF_SSH_LOGIN_UID=1000
+if restore; then exit 1; fi
+unchanged
+chown 0 "$KF_RESTORE_ETCD_DATA_DIR"
+chown 1000 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+if restore; then exit 1; fi
+unchanged
+chown 0 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+chown 1000 "$KF_SYSTEM_ROOT/etc/kubernetes/pki/etcd"
+if restore; then exit 1; fi
+unchanged
+
+fixture login_owned_new_data home/app1/k8s_install
+chown 1000 "$KF_SYSTEM_ROOT/home/app1"
+export KF_SSH_LOGIN_UID=1000
+if KF_TEST_LOGIN_OWNED_NEW_DATA=1 restore; then exit 1; fi
+unchanged
+
+fixture login_system_work_root var/work/k8s
+chown 1000 "$KF_SYSTEM_ROOT/var/work"
+export KF_SSH_LOGIN_UID=1000
+if restore; then exit 1; fi
+unchanged
+
+fixture login_path_scope home/app1/k8s_install
+chown 1000 "$KF_SYSTEM_ROOT/home/app1"
+export KF_SSH_LOGIN_UID=1000
+mkdir "$KF_RESTORE_WORK_DIR-other"
+if KF_RESTORE_WORK_DIR="$KF_RESTORE_WORK_DIR-other" restore; then exit 1; fi
+unchanged
+if KF_RESTORE_WORK_DIR="$KF_RESTORE_WORK_DIR/../k8s_install" restore; then exit 1; fi
+unchanged
+mv "$KF_RESTORE_WORK_DIR" "$KF_RESTORE_WORK_DIR-real"
+ln -s "$KF_RESTORE_WORK_DIR-real" "$KF_RESTORE_WORK_DIR"
+if restore; then exit 1; fi
+unchanged
+
+# 自定义数据目录不在原工作目录内时，继续接受完整 root 父链。
+fixture root_external_data data/k8s
+mkdir -p "$KF_SYSTEM_ROOT/custom"
+mv "$KF_RESTORE_ETCD_DATA_DIR" "$KF_SYSTEM_ROOT/custom/etcd_root"
+sed -i "s|$KF_RESTORE_ETCD_DATA_DIR|$KF_SYSTEM_ROOT/custom/etcd_root|" "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml"
+export KF_RESTORE_ETCD_DATA_DIR="$KF_SYSTEM_ROOT/custom/etcd_root"
+KF_RESTORE_ACTION=preflight restore
+unchanged
+chown 1000 "$KF_SYSTEM_ROOT/custom"
+export KF_SSH_LOGIN_UID=1000
+if restore; then exit 1; fi
 unchanged
 
 fixture traversal

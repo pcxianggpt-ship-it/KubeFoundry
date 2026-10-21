@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.function.LongSupplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -101,8 +103,13 @@ class ClusterRestoreServiceTest {
                 .hasMessageContaining("仅支持单控制节点");
     }
 
-    @Test
-    void pinsTheSelectedDigestAndPersistsAnIndependentAuditedRestoreJob() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"/data/k8s_install", "/home/app1/k8s_install"})
+    void pinsTheSelectedDigestAndPersistsAnIndependentAuditedRestoreJob(String workDirectory) throws Exception {
+        cluster.updateInstallationConfiguration(workDirectory, null);
+        context = new InstallationSnapshotService.LatestInstallContext(
+                InstallationSnapshotPayload.capture(cluster, List.of(control, worker)), 70L, "success");
+        when(installations.latestInstallContext(1L)).thenReturn(context);
         assertThat(service.start(1L, request())).isEqualTo(99L);
         ArgumentCaptor<JobService.JobDefinition> submitted = ArgumentCaptor.forClass(JobService.JobDefinition.class);
         verify(jobs).submit(submitted.capture());
@@ -129,6 +136,8 @@ class ClusterRestoreServiceTest {
         assertThat(environment.getValue()).containsEntry("KF_RESTORE_SHA256", digest)
                 .containsEntry("KF_RESTORE_NODE_NAMES", "cp-a,worker-a")
                 .containsEntry("KF_RESTORE_K8S_VERSION", context.payload().kubernetesVersion())
+                .containsEntry("KF_RESTORE_WORK_DIR", context.payload().kubernetesWorkDir())
+                .doesNotContainKey("KF_SSH_LOGIN_UID")
                 .doesNotContainKey("KF_SYSTEM_ROOT");
     }
 

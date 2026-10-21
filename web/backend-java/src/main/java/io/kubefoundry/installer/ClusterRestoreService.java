@@ -118,6 +118,7 @@ public class ClusterRestoreService {
             String data = runtime == null ? original.kubernetesWorkDir() + "/etcd_root"
                     : runtime.env().getOrDefault("etcd_data_dir", original.kubernetesWorkDir() + "/etcd_root");
             values.put("KF_RESTORE_ETCD_DATA_DIR", data);
+            values.put("KF_RESTORE_WORK_DIR", original.kubernetesWorkDir());
             values.put("KF_RESTORE_TOOLS_DIR", stagedTools.directory());
             if (!stagedTools.etcdutl().isEmpty()) values.put("KF_RESTORE_ETCDUTL", stagedTools.etcdutl());
             RemoteStepRunner.CommandOutcome outcome = runner.runCommandCapture(jobId, cluster, node,
