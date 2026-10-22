@@ -38,9 +38,36 @@ case "${1:-} ${2:-}" in
         if [[ "$*" = *'.metadata.namespace'* ]]; then cat "${KF_LIFECYCLE_INVENTORY}"
         else awk -F'|' 'BEGIN {OFS="|"} $1 != "Secret" && $1 != "ConfigMap" && $1 != "PersistentVolumeClaim" {print $1,$3,$4,$5,$6,$7,$8,$9}' "${KF_LIFECYCLE_INVENTORY}"
         fi ;;
-    'scale deployment') exit "${KF_LIFECYCLE_SCALE_EXIT:-0}" ;;
+    'scale deployment') printf '禁止无UID条件的按名称缩容\n' >&2; exit 92 ;;
     'rollout status') exit 0 ;;
-    'patch '*) exit "${KF_LIFECYCLE_PATCH_EXIT:-0}" ;;
+    'patch '*)
+        kind=$2; name=$3; patch=${!#}
+        if [ "${kind}" = Deployment ]; then
+            [[ "$*" = *'--type=json'* ]] \
+                && [[ "${patch}" = '[{"op":"test","path":"/metadata/uid","value":'* ]] \
+                && [[ "${patch}" = *'{"op":"add","path":"/spec/replicas","value":0}]' ]] || exit 91
+            expected_uid=$(printf '%s\n' "${patch}" | sed -n 's/.*"path":"\/metadata\/uid","value":"\([A-Za-z0-9-]*\)".*/\1/p')
+            [ "${KF_LIFECYCLE_SCALE_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_SCALE_EXIT}"
+        else
+            [[ "$*" = *'--type=merge'* ]] && [[ "${patch}" = '{"metadata":{"uid":'* ]] \
+                && [[ "${patch}" = *'"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":'* ]] || exit 90
+            expected_uid=$(printf '%s\n' "${patch}" | sed -n 's/.*"metadata":{"uid":"\([A-Za-z0-9-]*\)"}.*/\1/p')
+        fi
+        [ -n "${expected_uid}" ] || exit 89
+        printf 'kubectl-patch-uid %s %s %s\n' "${kind}" "${name}" "${expected_uid}" >> "${KF_LIFECYCLE_TRACE}"
+        if [ "${KF_LIFECYCLE_REPLACE_ON_PATCH:-}" = "${kind}" ]; then
+            awk -F'|' -v kind="${kind}" -v name="${name}" 'BEGIN {OFS="|"} $1 == kind && $3 == name {$4="foreign-patch-replacement-uid"; $5="foreign-manager"; $6="foreign-group"} {print}' \
+                "${KF_LIFECYCLE_INVENTORY}" > "${KF_LIFECYCLE_INVENTORY}.next"
+            mv "${KF_LIFECYCLE_INVENTORY}.next" "${KF_LIFECYCLE_INVENTORY}"
+        fi
+        current_uid=$(awk -F'|' -v kind="${kind}" -v name="${name}" '$1 == kind && $3 == name {print $4}' "${KF_LIFECYCLE_INVENTORY}")
+        if [ "${current_uid}" != "${expected_uid}" ]; then
+            printf 'Error from server (Invalid): UID test or immutable metadata.uid validation failed\n' >&2
+            exit 1
+        fi
+        [ "${KF_LIFECYCLE_PATCH_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_PATCH_EXIT}"
+        printf 'kubectl-patch-applied %s %s\n' "${kind}" "${name}" >> "${KF_LIFECYCLE_TRACE}"
+        exit 0 ;;
     'label '*)
         printf 'kubectl-label %s\n' "$*" >> "${KF_LIFECYCLE_TRACE}"
         if [ "${KF_LIFECYCLE_GONE_ON_LABEL:-0}" = 1 ] && [ "$2" = Pod ]; then
@@ -50,7 +77,7 @@ case "${1:-} ${2:-}" in
             exit 1
         fi
         exit "${KF_LIFECYCLE_LABEL_EXIT:-0}" ;;
-    'get StatefulSet'|'get DaemonSet'|'get Deployment'|'get ReplicaSet'|'get Pod'|'get Service'|'get Endpoints')
+    'get StatefulSet'|'get DaemonSet'|'get Deployment'|'get ReplicaSet'|'get Pod'|'get Service'|'get Endpoints'|'get PersistentVolumeClaim')
         if [[ "$*" = *'.metadata.uid'* ]]; then
             [ "${KF_LIFECYCLE_IDENTITY_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_IDENTITY_EXIT}"
             if [ "${KF_LIFECYCLE_GONE_ON_GET:-0}" = 1 ] && [ "$2" = Pod ]; then exit 0; fi
@@ -59,6 +86,61 @@ case "${1:-} ${2:-}" in
         else printf '2\n'; fi ;;
     'wait --for=jsonpath='*) exit "${KF_LIFECYCLE_OBSERVED_EXIT:-0}" ;;
     'delete '*)
+        # 模拟 apiserver 对 raw DELETE 正文的 UID 前置条件校验，不能退化为按名称删除。
+        [[ "$2" = --raw=* ]] || { printf '缺少 raw UID 条件删除\n' >&2; exit 97; }
+        url=${2#--raw=}
+        resource=${url%/*}; resource=${resource##*/}
+        name=${url##*/}
+        case "${resource}" in
+            deployments) kind=Deployment; api=/apis/apps/v1 ;;
+            daemonsets) kind=DaemonSet; api=/apis/apps/v1 ;;
+            statefulsets) kind=StatefulSet; api=/apis/apps/v1 ;;
+            replicasets) kind=ReplicaSet; api=/apis/apps/v1 ;;
+            cronjobs) kind=CronJob; api=/apis/batch/v1 ;;
+            jobs) kind=Job; api=/apis/batch/v1 ;;
+            ingresses) kind=Ingress; api=/apis/networking.k8s.io/v1 ;;
+            networkpolicies) kind=NetworkPolicy; api=/apis/networking.k8s.io/v1 ;;
+            horizontalpodautoscalers) kind=HorizontalPodAutoscaler; api=/apis/autoscaling/v2 ;;
+            poddisruptionbudgets) kind=PodDisruptionBudget; api=/apis/policy/v1 ;;
+            replicationcontrollers) kind=ReplicationController; api=/api/v1 ;;
+            pods) kind=Pod; api=/api/v1 ;;
+            services) kind=Service; api=/api/v1 ;;
+            endpoints) kind=Endpoints; api=/api/v1 ;;
+            persistentvolumeclaims) kind=PersistentVolumeClaim; api=/api/v1 ;;
+            *) exit 96 ;;
+        esac
+        [ "${url}" = "${api}/namespaces/${KF_LIFECYCLE_NAMESPACE:-redis-sentinel}/${resource}/${name}" ] || exit 95
+        [ "$3" = -f ] || exit 94
+        options=$(cat "$4")
+        expected_uid=$(printf '%s\n' "${options}" | sed -n 's/.*"preconditions":{"uid":"\([A-Za-z0-9-]*\)"}.*/\1/p')
+        [ -n "${expected_uid}" ] && [[ "${options}" = *'"kind":"DeleteOptions"'* ]] \
+            && [[ "${options}" = *'"apiVersion":"v1"'* ]] \
+            && [[ "${options}" = *'"propagationPolicy":"Orphan"'* ]] || exit 93
+        printf 'kubectl-delete-uid %s %s %s\n' "${kind}" "${name}" "${expected_uid}" >> "${KF_LIFECYCLE_TRACE}"
+        if [ "${KF_LIFECYCLE_REPLACE_ON_DELETE:-}" = "${kind}" ]; then
+            awk -F'|' -v kind="${kind}" -v name="${name}" 'BEGIN {OFS="|"} $1 == kind && $3 == name {$4="foreign-replacement-uid"; $5="foreign-manager"; $6="foreign-group"} {print}' \
+                "${KF_LIFECYCLE_INVENTORY}" > "${KF_LIFECYCLE_INVENTORY}.next"
+            mv "${KF_LIFECYCLE_INVENTORY}.next" "${KF_LIFECYCLE_INVENTORY}"
+        fi
+        if [ "${KF_LIFECYCLE_GONE_ON_DELETE:-}" = "${kind}" ]; then
+            awk -F'|' -v kind="${kind}" -v name="${name}" '!($1 == kind && $3 == name)' \
+                "${KF_LIFECYCLE_INVENTORY}" > "${KF_LIFECYCLE_INVENTORY}.next"
+            mv "${KF_LIFECYCLE_INVENTORY}.next" "${KF_LIFECYCLE_INVENTORY}"
+        fi
+        if [ "${KF_LIFECYCLE_CONFLICT_THEN_GONE:-}" = "${kind}" ]; then
+            awk -F'|' -v kind="${kind}" -v name="${name}" '!($1 == kind && $3 == name)' \
+                "${KF_LIFECYCLE_INVENTORY}" > "${KF_LIFECYCLE_INVENTORY}.next"
+            mv "${KF_LIFECYCLE_INVENTORY}.next" "${KF_LIFECYCLE_INVENTORY}"
+            printf 'Error from server (Conflict): UID precondition failed\n' >&2
+            exit 1
+        fi
+        current_uid=$(awk -F'|' -v kind="${kind}" -v name="${name}" '$1 == kind && $3 == name {print $4}' "${KF_LIFECYCLE_INVENTORY}")
+        if [ -z "${current_uid}" ]; then printf 'Error from server (NotFound): resource not found\n' >&2; exit 1; fi
+        if [ "${current_uid}" != "${expected_uid}" ]; then printf 'Error from server (Conflict): UID precondition failed\n' >&2; exit 1; fi
+        # 原回归保留可读操作轨迹；以下删除只会作用于已匹配的 UID。
+        [ "${kind}" != PersistentVolumeClaim ] || kind=pvc
+        set -- delete "${kind}" "${name}"
+        printf 'kubectl delete %s %s\n' "$2" "$3" >> "${KF_LIFECYCLE_TRACE}"
         [ "${KF_LIFECYCLE_DELETE_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_DELETE_EXIT}"
         awk -F'|' -v kind="$2" -v name="$3" '!(($1 == kind || (kind == "pvc" && $1 == "PersistentVolumeClaim")) && $3 == name)' \
             "${KF_LIFECYCLE_INVENTORY}" > "${KF_LIFECYCLE_INVENTORY}.next"
@@ -66,6 +148,9 @@ case "${1:-} ${2:-}" in
         # 模拟控制器被删除前最后创建的 Pod，下一轮必须重新发现并删除。
         if [ "$2 $3" = 'StatefulSet redis-node' ] && [ "${KF_LIFECYCLE_SPAWN_POD:-0}" = 1 ]; then
             printf 'Pod|redis-sentinel|redis-node-late|pod-late|||||sts-1,||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
+        fi
+        if [ "${KF_LIFECYCLE_REPLACE_AFTER_DELETE:-}" = "$2" ]; then
+            printf '%s|redis-sentinel|%s|foreign-after-delete-uid|foreign-manager|foreign-group||||||||||||||||\n' "$2" "$3" >> "${KF_LIFECYCLE_INVENTORY}"
         fi ;;
     'wait --for=delete')
         [ "${KF_LIFECYCLE_WAIT_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_WAIT_EXIT}"
@@ -110,6 +195,50 @@ KF_LIFECYCLE_GONE_ON_GET=1 bash "${ROOT}/scripts/steps/components/uninstall-comp
 fixture
 KF_LIFECYCLE_GONE_ON_LABEL=1 bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out"
 grep -F -- '--resource-version=7' "${KF_LIFECYCLE_TRACE}" >/dev/null
+
+# 最终 DELETE 也可能遇到清单读取后已消失的 Pod，明确 NotFound 可以安全收敛。
+fixture
+KF_LIFECYCLE_GONE_ON_DELETE=Pod bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out"
+grep -F 'kubectl-delete-uid Pod redis-node-0 pod-1' "${KF_LIFECYCLE_TRACE}" >/dev/null
+
+# 同名替代对象必须由 apiserver 的原子 UID 前置条件拒绝，且停止后续数据清除。
+for replaced_kind in StatefulSet Pod PersistentVolumeClaim; do
+    fixture
+    if KF_LIFECYCLE_REPLACE_ON_DELETE="${replaced_kind}" bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel clear > "${TMP}/out" 2>&1; then exit 1; fi
+    grep -F 'UID 条件删除失败' "${TMP}/out" >/dev/null
+    grep -F '|foreign-replacement-uid|foreign-manager|foreign-group|' "${KF_LIFECYCLE_INVENTORY}" >/dev/null
+    if grep -E 'kubectl delete pvc |wait --for=delete pv/' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
+done
+
+# 已明确收到 UID 冲突时，即使替代对象随后消失，也不能吞掉冲突并继续数据清除。
+fixture
+if KF_LIFECYCLE_CONFLICT_THEN_GONE=Pod bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel clear > "${TMP}/out" 2>&1; then exit 1; fi
+grep -F 'UID 条件删除失败' "${TMP}/out" >/dev/null
+if grep -F 'kubectl delete pvc ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
+
+# 原对象删除已受理但等待期间被同名替换，同样立即失败，不继续删除 PVC。
+fixture
+if KF_LIFECYCLE_REPLACE_AFTER_DELETE=StatefulSet bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel clear > "${TMP}/out" 2>&1; then exit 1; fi
+grep -F '删除等待期间资源身份已变化' "${TMP}/out" >/dev/null
+grep -F '|foreign-after-delete-uid|' "${KF_LIFECYCLE_INVENTORY}" >/dev/null
+if grep -F 'kubectl delete pvc ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
+
+# 模板更新同样必须绑定原 UID，不能把受管标签写入同名外来控制器。
+for replaced_kind in StatefulSet DaemonSet; do
+    fixture
+    if [ "${replaced_kind}" = DaemonSet ]; then
+        printf 'DaemonSet|redis-sentinel|redis-extra-daemon|daemon-1|kubefoundry|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
+    fi
+    if KF_LIFECYCLE_REPLACE_ON_PATCH="${replaced_kind}" bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel clear > "${TMP}/out" 2>&1; then exit 1; fi
+    grep -F '模板 UID 条件更新失败' "${TMP}/out" >/dev/null
+    grep -F '|foreign-patch-replacement-uid|foreign-manager|foreign-group|' "${KF_LIFECYCLE_INVENTORY}" >/dev/null
+    if grep -E 'kubectl-patch-applied '"${replaced_kind}"' | (label|delete) ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
+done
+
+fixture
+if KF_LIFECYCLE_PATCH_EXIT=7 bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out" 2>&1; then exit 1; fi
+grep -F '模板 UID 条件更新失败' "${TMP}/out" >/dev/null
+if grep -E ' (label|delete) ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
 
 fixture
 if KF_LIFECYCLE_LABEL_EXIT=7 bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out" 2>&1; then exit 1; fi
@@ -203,12 +332,26 @@ Secret|kubemate-system|tenant-config|tenant-secret|kubefoundry|storage_observabi
 EOF
 }
 operator_fixture
-KF_COMPONENT_GROUP_KEY=storage_observability bash "${ROOT}/scripts/steps/components/uninstall-component.sh" storage_observability retain > "${TMP}/out"
+KF_COMPONENT_GROUP_KEY=storage_observability KF_LIFECYCLE_NAMESPACE=kubemate-system bash "${ROOT}/scripts/steps/components/uninstall-component.sh" storage_observability retain > "${TMP}/out"
+grep -F 'kubectl-patch-uid Deployment minio-operator operator-deploy' "${KF_LIFECYCLE_TRACE}" >/dev/null
 operator_wait=$(awk '/wait --for=delete pod\/minio-operator-abc-xyz/ {print NR}' "${KF_LIFECYCLE_TRACE}")
 tenant_delete=$(awk '/delete StatefulSet kubemate-minio-pool-0/ {print NR}' "${KF_LIFECYCLE_TRACE}")
 [ -n "${operator_wait}" ] && [ "${operator_wait}" -lt "${tenant_delete}" ]
 if grep -E 'delete (Tenant|Secret|ConfigMap|PersistentVolume)|helm uninstall' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
 grep -F 'Tenant|' "${KF_LIFECYCLE_INVENTORY}" >/dev/null
+
+operator_fixture
+if KF_COMPONENT_GROUP_KEY=storage_observability KF_LIFECYCLE_REPLACE_ON_PATCH=Deployment \
+        bash "${ROOT}/scripts/steps/components/uninstall-component.sh" storage_observability retain > "${TMP}/out" 2>&1; then exit 1; fi
+grep -F 'Deployment UID 条件缩容失败' "${TMP}/out" >/dev/null
+grep -F '|foreign-patch-replacement-uid|foreign-manager|foreign-group|' "${KF_LIFECYCLE_INVENTORY}" >/dev/null
+if grep -E 'kubectl-patch-applied | (label|delete|rollout) ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
+
+operator_fixture
+if KF_COMPONENT_GROUP_KEY=storage_observability KF_LIFECYCLE_SCALE_EXIT=7 \
+        bash "${ROOT}/scripts/steps/components/uninstall-component.sh" storage_observability retain > "${TMP}/out" 2>&1; then exit 1; fi
+grep -F 'Deployment UID 条件缩容失败' "${TMP}/out" >/dev/null
+if grep -E 'kubectl-patch-applied | (label|delete|rollout) ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
 
 operator_fixture
 if KF_COMPONENT_GROUP_KEY=storage_observability KF_LIFECYCLE_WAIT_EXIT=1 bash "${ROOT}/scripts/steps/components/uninstall-component.sh" storage_observability retain > "${TMP}/out" 2>&1; then exit 1; fi

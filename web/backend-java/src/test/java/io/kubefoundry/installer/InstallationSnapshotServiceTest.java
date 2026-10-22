@@ -80,6 +80,40 @@ class InstallationSnapshotServiceTest {
     }
 
     @Test
+    void resetContextIncludesSuccessfulDeploymentMediaAndIgnoresFailedDeployments() throws Exception {
+        Cluster cluster = new Cluster("mixed-deploy-reset");
+        ReflectionTestUtils.setField(cluster, "id", 1L);
+        InstallationSnapshotRepository snapshots = mock(InstallationSnapshotRepository.class);
+        ObjectMapper mapper = new ObjectMapper();
+        InstallationSnapshot base = snapshot(mapper, cluster, "install", Map.of("base", "a".repeat(64)));
+        InstallationSnapshot successful = snapshot(mapper, cluster, ComponentInstallationStateService.DEPLOY_JOB_TYPE,
+                Map.of("redis-media", "b".repeat(64), "loki-media", "c".repeat(64)));
+        InstallationSnapshot failed = snapshot(mapper, cluster, ComponentInstallationStateService.DEPLOY_JOB_TYPE,
+                Map.of("redis-media", "d".repeat(64), "failed-only-media", "e".repeat(64)));
+        failed.getJob().markFailed();
+        ReflectionTestUtils.setField(base, "id", 1L);
+        ReflectionTestUtils.setField(successful, "id", 2L);
+        ReflectionTestUtils.setField(failed, "id", 3L);
+        when(snapshots.findTopByCluster_IdAndJob_TypeOrderByIdDesc(1L, "install")).thenReturn(Optional.of(base));
+        when(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
+                1L, ComponentInstallationStateService.DEPLOY_JOB_TYPE, "success")).thenReturn(List.of(successful));
+        when(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
+                1L, ComponentInstallationStateService.DEPLOY_JOB_TYPE, "failed")).thenReturn(List.of(failed));
+        InstallationSnapshotService service = new InstallationSnapshotService(
+                snapshots, mock(JobRepository.class), mock(ClusterComponentRepository.class), mapper);
+
+        var context = service.latestInstallContext(1L);
+
+        assertThat(context.jobId()).isEqualTo(base.getJob().getId());
+        assertThat(context.payload().mediaChecksums()).containsEntry("redis-media", "b".repeat(64))
+                .containsEntry("loki-media", "c".repeat(64)).containsEntry("base", "a".repeat(64))
+                .doesNotContainKey("failed-only-media");
+        org.mockito.Mockito.verify(snapshots, org.mockito.Mockito.never())
+                .findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
+                        1L, ComponentInstallationStateService.DEPLOY_JOB_TYPE, "failed");
+    }
+
+    @Test
     void freezesValidatedMinioConfigurationIntoSnapshotRuntimeSettings() {
         Cluster cluster = new Cluster("minio-snapshot");
         ReflectionTestUtils.setField(cluster, "id", 7L);

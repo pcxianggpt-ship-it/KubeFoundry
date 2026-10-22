@@ -20,6 +20,16 @@ function mountView(mode = 'config') {
   });
 }
 
+function actionLinks(wrapper) {
+  return wrapper.findAllComponents(RouterLinkStub)
+    .filter((link) => link.classes('cluster-row__action') && !link.classes('cluster-row__detail-action'));
+}
+
+function detailLinks(wrapper) {
+  return wrapper.findAllComponents(RouterLinkStub)
+    .filter((link) => link.classes('cluster-row__detail-action'));
+}
+
 describe('ClusterListView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -37,7 +47,7 @@ describe('ClusterListView', () => {
     expect(wrapper.text()).toContain('任务执行中');
     expect(wrapper.text()).toContain('最近重置未完成');
     expect(wrapper.find('[data-testid="create-cluster"]').exists()).toBe(false);
-    const links = wrapper.findAllComponents(RouterLinkStub).filter(link => link.classes('cluster-row__action'));
+    const links = actionLinks(wrapper);
     expect(links.map(link => link.props('to'))).toEqual([
       { name: 'recovery-overview', params: { clusterId: '1' } },
       { name: 'recovery-overview', params: { clusterId: '2' } }
@@ -66,7 +76,18 @@ describe('ClusterListView', () => {
     expect(wrapper.text()).toContain('安装失败');
     expect(wrapper.text()).toContain('安装成功');
 
-    const actions = wrapper.findAllComponents(RouterLinkStub).filter((link) => link.classes('cluster-row__action'));
+    const details = detailLinks(wrapper);
+    expect(details).toHaveLength(5);
+    expect(details.map((link) => link.text())).toEqual(['详情', '详情', '详情', '详情', '详情']);
+    expect(details.map((link) => link.props('to'))).toEqual([
+      { name: 'install-overview', params: { clusterId: '1' } },
+      { name: 'install-overview', params: { clusterId: '2' } },
+      { name: 'install-overview', params: { clusterId: '3' } },
+      { name: 'install-overview', params: { clusterId: '4' } },
+      { name: 'install-overview', params: { clusterId: '5' } }
+    ]);
+
+    const actions = actionLinks(wrapper);
     expect(actions.map((link) => link.text())).toEqual([
       '查看安装状态',
       '查看进度',
@@ -101,8 +122,15 @@ describe('ClusterListView', () => {
     const wrapper = mountView('install');
     await flushPromises();
 
-    const actions = wrapper.findAllComponents(RouterLinkStub)
-      .filter((link) => link.classes('cluster-row__action'));
+    const details = detailLinks(wrapper);
+    expect(details.map((link) => link.props('to'))).toEqual([
+      { name: 'install-overview', params: { clusterId: '10' } },
+      { name: 'install-overview', params: { clusterId: '11' } },
+      { name: 'install-overview', params: { clusterId: '12' } },
+      { name: 'install-overview', params: { clusterId: '13' } }
+    ]);
+
+    const actions = actionLinks(wrapper);
     expect(actions.map((link) => link.text())).toEqual(['查看进度', '查看进度', '查看执行记录', '查看失败原因']);
     expect(actions.map((link) => link.props('to'))).toEqual([
       { name: 'cluster-job-execution', params: { clusterId: '10', jobId: '101' } },
@@ -133,8 +161,7 @@ describe('ClusterListView', () => {
 
     const wrapper = mountView('install');
     await flushPromises();
-    const actions = wrapper.findAllComponents(RouterLinkStub)
-      .filter((link) => link.classes('cluster-row__action'));
+    const actions = actionLinks(wrapper);
     expect(actions.map((link) => link.props('to').params.jobId)).toEqual(['102', '112', '122']);
     expect(actions.map((link) => link.text())).toEqual(['查看进度', '查看失败原因', '查看执行记录']);
   });
@@ -153,7 +180,7 @@ describe('ClusterListView', () => {
     await wrapper.setProps({ mode: 'install' });
     await flushPromises();
 
-    const action = wrapper.findAllComponents(RouterLinkStub)
+    const action = actionLinks(wrapper)
       .find((link) => link.classes('cluster-row__action'));
     expect(action.props('to').params.jobId).toBe('4');
     expect(listJobs).toHaveBeenCalledTimes(2);

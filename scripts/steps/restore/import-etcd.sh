@@ -39,12 +39,15 @@ root=${KF_SYSTEM_ROOT:-}
 if [ -n "$root" ]; then safe_dir "$root"; [ "$root" != / ] || fail "测试根目录无效"; fi
 [[ "${KF_IMPORT_JOB_ID:-}" =~ ^[1-9][0-9]*$ ]] || fail "导入任务 ID 无效"
 [[ "${KF_IMPORT_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || fail "导入摘要无效"
-[[ "${KF_IMPORT_TOKEN:-}" =~ ^[a-f0-9-]{36}$ ]] || fail "导入标识无效"
+[[ "${KF_IMPORT_TOKEN:-}" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || fail "导入标识无效"
 directory="${root}/var/lib/kubefoundry/jobs/$KF_IMPORT_JOB_ID/etcd-restore/tools"
-if [ "${KF_IMPORT_ACTION:-}" = cleanup ] && [ ! -e "$directory" ] && [ ! -L "$directory" ]; then exit 0; fi
-safe_dir "$directory"
-exec 8>"$directory/import.lock"
-flock -n 8 || fail "该导入任务仍在执行，暂不能回收或重复处理"
+if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+    [ "${KF_IMPORT_ACTION:-}" = cleanup ] || fail "导入任务目录不存在"
+else
+    safe_dir "$directory"
+    exec 8>"$directory/import.lock"
+    flock -n 8 || fail "该导入任务仍在执行，暂不能回收或重复处理"
+fi
 inspect="$directory/inspect.$KF_IMPORT_TOKEN"
 container="kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
 cleanup_inspection() {
@@ -67,6 +70,32 @@ cleanup_inspection() {
 }
 if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
     cleanup_inspection || fail "隔离容器清理未完成，保留目录等待重试"
+    # root 原子放置的固定暂存及旧实现留在本任务目录的临时副本。
+    for temporary in "$directory/snapshot.upload" "$directory"/.kubefoundry-upload.*; do
+        [ -e "$temporary" ] || [ -L "$temporary" ] || continue
+        if [ "$temporary" != "$directory/snapshot.upload" ]; then
+            [[ "${temporary##*/}" =~ ^\.kubefoundry-upload\.[A-Za-z0-9]{10}$ ]] || continue
+        fi
+        safe_file "$temporary"
+        [ "$(stat -c %a -- "$temporary")" = 600 ] || fail "敏感上传暂存权限异常，保留等待核查"
+        rm -f -- "$temporary"
+    done
+    login_uid=${KF_SSH_LOGIN_UID:-0}
+    [[ "$login_uid" =~ ^(0|[1-9][0-9]{0,9})$ ]] && [ "$login_uid" -le 4294967294 ] || fail "登录 UID 无效"
+    transfer="${root}/tmp/kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
+    if [ -e "$transfer" ] || [ -L "$transfer" ]; then
+        safe_dir "${root}/tmp"
+        [ -d "$transfer" ] && [ ! -L "$transfer" ] \
+            && [ "$(stat -c %u -- "$transfer")" = "$login_uid" ] \
+            && [ "$(stat -c %a -- "$transfer")" = 700 ] || fail "私有传输目录属主或权限异常"
+        if [ -e "$transfer/payload" ] || [ -L "$transfer/payload" ]; then
+            [ -f "$transfer/payload" ] && [ ! -L "$transfer/payload" ] \
+                && [ "$(stat -c %u -- "$transfer/payload")" = "$login_uid" ] \
+                && [ "$(stat -c %a -- "$transfer/payload")" = 600 ] || fail "私有传输副本属主或权限异常"
+            rm -f -- "$transfer/payload"
+        fi
+        rmdir -- "$transfer" || fail "私有传输目录含未知文件，保留等待核查"
+    fi
     if [ -e "$directory/snapshot.db" ] || [ -L "$directory/snapshot.db" ]; then
         safe_file "$directory/snapshot.db"
         rm -f -- "$directory/snapshot.db"

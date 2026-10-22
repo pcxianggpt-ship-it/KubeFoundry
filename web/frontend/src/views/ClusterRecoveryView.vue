@@ -87,7 +87,7 @@ const errorMessage = ref('');
 let loadSequence = 0;
 const maintenanceJobs = computed(() => jobs.value.filter((job) => ['reset', 'restore', 'etcd_import'].includes(job.job_type)).slice().sort((a, b) => Number(b.id) - Number(a.id)));
 const latestReset = computed(() => maintenanceJobs.value.find(job => job.job_type === 'reset'));
-const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'etcd_import', 'node_test'].includes(job.job_type)
+const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'component_deploy', 'reset', 'restore', 'etcd_import', 'node_test'].includes(job.job_type)
   && ['pending', 'running'].includes(job.status)));
 const resetAvailable = computed(() => Boolean(cluster.value?.configuration_locked) && nodes.value.length > 0 && !activeJob.value && !importing.value);
 

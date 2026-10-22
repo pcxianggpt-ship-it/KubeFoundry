@@ -78,6 +78,10 @@ export function operateComponent(clusterId, groupKey, operation, data) {
   });
 }
 
+export function deployComponents(clusterId, data) {
+  return request(`/api/clusters/${clusterId}/components/deploy`, { method: 'POST', body: JSON.stringify(data) });
+}
+
 export function listNodes(clusterId) {
   return request(`/api/clusters/${clusterId}/nodes`);
 }

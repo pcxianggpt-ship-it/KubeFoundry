@@ -42,7 +42,7 @@ describe('集群恢复及重置', () => {
     wrapper.unmount();
   });
 
-  it.each(['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'node_test'])('有 %s 任务时禁止重置和恢复', async jobType => {
+  it.each(['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'component_deploy', 'reset', 'restore', 'node_test'])('有 %s 任务时禁止重置和恢复', async jobType => {
     listJobs.mockResolvedValue({ items: [{ id: 81, job_type: jobType, status: 'running' }] });
     const { wrapper } = await mountView();
     expect(wrapper.get('[data-testid="reset-cluster"]').attributes('disabled')).toBeDefined();

@@ -67,6 +67,36 @@ class SchemaMigrationTest {
     }
 
     @Test
+    void upgradesV21ImportRecordsWithoutInventingHistoricalRevision() throws SQLException {
+        String databaseUrl = "jdbc:h2:mem:schema-v21-import-revision;MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
+        Flyway.configure().dataSource(databaseUrl, "sa", "").target("21").load().migrate();
+        try (Connection connection = DriverManager.getConnection(databaseUrl, "sa", "")) {
+            long clusterId = insertCluster(connection, "legacy-import", "", false);
+            insertInstallJob(connection, clusterId, "success");
+            try (var statement = connection.prepareStatement("""
+                    INSERT INTO etcd_snapshot_imports
+                        (id, cluster_id, job_id, source_install_job_id, filename, sha256, file_bytes, status, message)
+                    VALUES ('legacy', ?, (SELECT MAX(id) FROM jobs), 1, 'original.db', ?, 128, 'ready', 'legacy import')
+                    """)) {
+                statement.setLong(1, clusterId);
+                statement.setString(2, "a".repeat(64));
+                statement.executeUpdate();
+            }
+        }
+        Flyway.configure().dataSource(databaseUrl, "sa", "").load().migrate();
+        try (Connection connection = DriverManager.getConnection(databaseUrl, "sa", "");
+                var statement = connection.createStatement()) {
+            try (ResultSet result = statement.executeQuery("SELECT snapshot_revision, status FROM etcd_snapshot_imports WHERE id='legacy'")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getObject("snapshot_revision")).isNull();
+                assertThat(result.getString("status")).isEqualTo("ready");
+            }
+            assertThat(statement.executeUpdate("UPDATE etcd_snapshot_imports SET snapshot_revision=2751 WHERE id='legacy'")).isOne();
+            assertThat(successfulMigration(connection, "22")).isTrue();
+        }
+    }
+
+    @Test
     void addsJobTimelineAndStepReasonInV14() throws SQLException {
         try (Connection connection = openConnection()) {
             DatabaseMetaData metadata = connection.getMetaData();

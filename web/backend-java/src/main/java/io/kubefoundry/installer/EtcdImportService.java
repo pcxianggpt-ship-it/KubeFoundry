@@ -46,13 +46,13 @@ public class EtcdImportService {
 
     public record Accepted(String id, long job_id, String status) { }
     public record View(String id, long job_id, String filename, long bytes, String sha256, String status,
-                       String backup_id, java.time.LocalDateTime imported_at, String message, boolean cleanup_pending) { }
+                       String backup_id, java.time.LocalDateTime imported_at, String message, boolean cleanup_pending, Long revision) { }
 
     public List<View> list(long clusterId) {
         requireCluster(clusterId);
         return imports.findByClusterIdOrderByCreatedAtDesc(clusterId).stream().map(value ->
                 new View(value.getId(), value.getJobId(), value.getFilename(), value.getBytes(), value.getSha256(),
-                        value.getStatus(), value.getBackupId(), value.getCreatedAt(), value.getMessage(), value.isCleanupPending())).toList();
+                        value.getStatus(), value.getBackupId(), value.getCreatedAt(), value.getMessage(), value.isCleanupPending(), value.getRevision())).toList();
     }
 
     public Accepted start(long clusterId, MultipartFile file) throws Exception {
@@ -77,7 +77,7 @@ public class EtcdImportService {
                 var latest = installations.latestInstallContext(clusterId);
                 Node target = ClusterRestoreService.validateContext(current, nodes.findByClusterIdOrderById(clusterId), latest);
                 if (latest.jobId() != context.jobId() || !latest.payload().equals(context.payload()) || !target.getId().equals(control.getId())) {
-                    throw new IllegalArgumentException("上传期间原集群配置变化，请重新导入");
+                    throw new EtcdImportException("上传期间原集群配置变化，请重新导入");
                 }
                 var step = new JobService.StepDefinition("校验并登记原集群快照", 1, 1, true,
                         List.of(JobService.NodeOperation.withOutcome(target.getId(), id -> execute(id, clusterId, fixed, context))),
@@ -110,7 +110,7 @@ public class EtcdImportService {
             var latest = installations.latestInstallContext(clusterId);
             Node control = ClusterRestoreService.validateContext(cluster, nodes.findByClusterIdOrderById(clusterId), latest);
             if (latest.jobId() != accepted.jobId() || !latest.payload().equals(accepted.payload())) {
-                throw new IllegalArgumentException("原安装来源已变化");
+                throw new EtcdImportException("原安装来源已变化");
             }
             state(record, "validating", "正在检查原节点受管备份和快照来源");
             var catalog = backups.forNode(cluster, control);
@@ -126,15 +126,19 @@ public class EtcdImportService {
                             + " | awk 'NR==2 {print $4}'); [[ $available =~ ^[0-9]+$ ]] && (( available * 1024 >= "
                             + upload.bytes() + " * 6 + 134217728 ))";
                     if (ssh.execute(session, capacity, Duration.ofSeconds(30)).exitCode() != 0) {
-                        throw new IllegalArgumentException("控制节点导入暂存及隔离检查空间不足");
+                        throw new EtcdImportException("控制节点导入暂存及隔离检查空间不足");
                     }
-                    ssh.upload(session, upload.path(), remote);
+                    ssh.uploadEtcdSnapshot(session, upload.path(), jobId, upload.id());
                     state(record, "validating", "正在隔离检查快照内部状态、原集群 CA、软件版本和节点拓扑");
                     var result = ssh.execute(session, command(record, "inspect"), Duration.ofMinutes(20));
-                    if (result.exitCode() != 0) throw new IllegalArgumentException("隔离快照检查失败；原控制面未改动");
+                    if (result.exitCode() != 0) throw new EtcdImportException("隔离快照检查失败；原控制面未改动");
                     Map<String, String> markers = markers(result.stdout());
+                    String revision = required(markers, "REVISION");
+                    if (!revision.matches("[1-9][0-9]{0,17}")) throw new EtcdImportException("快照 revision 无效");
                     identity.verify(required(markers, "CLUSTER_INFO"), required(markers, "KUBEADM"),
                             required(markers, "NODES"), required(markers, "CA"), accepted.payload());
+                    record.validated(Long.parseLong(revision));
+                    imports.saveAndFlush(record);
                     if (existing.isPresent()) {
                         record.ready(existing.get().backupId(), existing.get().createdAt());
                         imports.saveAndFlush(record);
@@ -149,13 +153,13 @@ public class EtcdImportService {
                                 .withZone(java.time.ZoneOffset.UTC).format(timestamp.plusSeconds(offset)) + ".db";
                         if (!occupied.contains(id)) { candidate = id; break; }
                     }
-                    if (candidate == null) throw new IllegalArgumentException("没有可用的登记标识");
+                    if (candidate == null) throw new EtcdImportException("没有可用的登记标识");
                     record.registering(candidate);
                     state(record, "registering", "身份校验通过，正在登记受管备份；不会自动恢复");
                     var registered = ssh.execute(session, command(record, "register"), Duration.ofMinutes(20));
-                    if (registered.exitCode() != 0) throw new IllegalArgumentException("受管快照登记失败，请检查备份目录、锁与空间");
+                    if (registered.exitCode() != 0) throw new EtcdImportException("受管快照登记失败，请检查备份目录、锁与空间");
                     String id = required(markers(registered.stdout()), "BACKUP_ID");
-                    if (!id.equals(record.getBackupId())) throw new IllegalArgumentException("受管快照标识无效");
+                    if (!id.equals(record.getBackupId())) throw new EtcdImportException("受管快照标识无效");
                     record.ready(id, null);
                     imports.saveAndFlush(record);
                     return registered;
@@ -175,7 +179,9 @@ public class EtcdImportService {
             });
             return JobService.NodeOutcome.successful();
         } catch (Exception exception) {
-            state(record, "failed", "快照导入未完成，原控制面未切换；请核对文件完整性、原集群身份、版本、权限和可用空间");
+            state(record, "failed", exception instanceof EtcdImportException
+                    ? exception.getMessage() + "；原控制面未切换"
+                    : "快照导入未完成，原控制面未切换；请核对文件完整性、原集群身份、版本、权限和可用空间");
             return new JobService.NodeOutcome(false, 1, record.getMessage(), null);
         } finally {
             try { storage.cleanup(upload.id()); }
@@ -197,14 +203,14 @@ public class EtcdImportService {
             int end = line.indexOf("__", 5);
             if (end > 5) {
                 String key = line.substring(5, end);
-                if (result.put(key, line.substring(end + 2)) != null) throw new IllegalArgumentException("导入校验返回重复字段");
+                if (result.put(key, line.substring(end + 2)) != null) throw new EtcdImportException("导入校验返回重复字段");
             }
         }
         return result;
     }
     private String required(Map<String, String> values, String key) {
         String value = values.get(key);
-        if (value == null || value.isBlank()) throw new IllegalArgumentException("导入校验结果不完整");
+        if (value == null || value.isBlank()) throw new EtcdImportException("导入校验结果不完整");
         return value;
     }
     private void state(EtcdSnapshotImport record, String status, String message) {

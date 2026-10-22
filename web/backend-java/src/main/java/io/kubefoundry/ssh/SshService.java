@@ -153,6 +153,11 @@ public final class SshService {
         }
     }
 
+    /** ETCD 敏感快照使用可按任务回收的固定私有暂存路径。 */
+    public void uploadEtcdSnapshot(SshSession session, Path local, long jobId, String importId) throws IOException {
+        new EtcdSnapshotTransfer(this).upload(session, local, jobId, importId);
+    }
+
     public void uploadDirectory(SshSession session, Path localDirectory, String remoteDirectory)
             throws IOException {
         if (session == null) throw new IllegalArgumentException("SSH 会话不能为空");

@@ -37,6 +37,7 @@ class EtcdImportServiceTest {
     JobService.JobDefinition definition;
     boolean cleanupFails;
     int registrations;
+    String revision = "42";
 
     @BeforeEach void fixture() throws Exception {
         cluster = new Cluster("original");
@@ -67,7 +68,7 @@ class EtcdImportServiceTest {
             String command = call.getArgument(1);
             var record = records.values().iterator().next();
             if (command.contains("KF_IMPORT_ACTION='inspect'")) return new SshCommandResult(0,
-                    "__KF_CLUSTER_INFO__private-info\n__KF_KUBEADM__private-config\n__KF_NODES__private-nodes\n__KF_CA__private-ca\n", "");
+                    "__KF_CLUSTER_INFO__private-info\n__KF_KUBEADM__private-config\n__KF_NODES__private-nodes\n__KF_CA__private-ca\n__KF_REVISION__" + revision + "\n", "");
             if (command.contains("KF_IMPORT_ACTION='register'")) {
                 registrations++;
                 assertThat(record.getStatus()).isEqualTo("registering");
@@ -96,6 +97,10 @@ class EtcdImportServiceTest {
         assertThat(registrations).isEqualTo(1);
         var record = records.get(accepted.id());
         assertThat(record.getStatus()).isEqualTo("ready");
+        assertThat(record.getRevision()).isEqualTo(42L);
+        assertThat(service.list(1).get(0).revision()).isEqualTo(42L);
+        verify(ssh).uploadEtcdSnapshot(any(), any(), eq(99L), eq(accepted.id()));
+        verify(ssh, never()).upload(any(), any(), anyString());
         assertThat(record.getOriginalCreatedAt()).isNull();
         assertThat(record.isCleanupPending()).isFalse();
         assertThat(Files.exists(storage.file(accepted.id()))).isFalse();
@@ -114,6 +119,22 @@ class EtcdImportServiceTest {
         assertThat(registrations).isZero();
         assertThat(record.getBackupId()).isEqualTo(original);
         assertThat(record.getOriginalCreatedAt()).isEqualTo("2026-10-21T01:02:03Z");
+        assertThat(record.getRevision()).isEqualTo(42L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "0", "-1", "9223372036854775808", "private-invalid"})
+    void invalidRevisionCannotPublishABackup(String invalid) throws Exception {
+        revision = invalid;
+        var accepted = accept();
+        assertThat(execute().success()).isFalse();
+        var record = records.get(accepted.id());
+        assertThat(record.getStatus()).isEqualTo("failed");
+        assertThat(record.getRevision()).isNull();
+        assertThat(record.getBackupId()).isNull();
+        assertThat(record.getMessage()).containsAnyOf("revision", "校验结果不完整").doesNotContain("private-invalid");
+        assertThat(registrations).isZero();
+        assertThat(Files.exists(storage.file(accepted.id()))).isFalse();
     }
 
     @Test void identityFailureLeavesNoUsableBackupAndDoesNotLeakRawValues() throws Exception {

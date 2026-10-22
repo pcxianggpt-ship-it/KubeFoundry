@@ -500,6 +500,18 @@ class InstallResumeServiceTest {
                 .hasMessageContaining("类型不支持");
     }
 
+    @Test
+    void mixedDeploymentCannotReplayDestructiveStepsThroughResumeOrRerun() {
+        Cluster cluster = preparedCluster("mixed-no-replay", false);
+        Job source = new Job(cluster, ComponentInstallationStateService.DEPLOY_JOB_TYPE);
+        source.markFailed();
+        long id = jobs.saveAndFlush(source).getId();
+        assertThatThrownBy(() -> resumes.resume(cluster.getId(), id))
+                .isInstanceOf(InstallResumeException.class).hasMessageContaining("类型不支持");
+        assertThatThrownBy(() -> resumes.rerun(cluster.getId(), id))
+                .isInstanceOf(InstallResumeException.class).hasMessageContaining("类型不支持");
+    }
+
     private Cluster preparedCluster(String suffix, boolean kubemateEnabled) {
         Cluster cluster = new Cluster("resume-" + suffix + "-" + System.nanoTime());
         cluster.update(null, null, "1.30.14", "10.244.0.0/16", "10.96.0.0/12",

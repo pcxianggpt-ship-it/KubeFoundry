@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Applies component installation state transitions only when the owning job still matches. */
 @Service
 public class ComponentInstallationStateService {
+    public static final String DEPLOY_JOB_TYPE = "component_deploy";
     public static final String JOB_TYPE = "component_install";
     public static final String UNINSTALL_JOB_TYPE = "component_uninstall";
     public static final String REINSTALL_JOB_TYPE = "component_reinstall";
@@ -35,7 +36,8 @@ public class ComponentInstallationStateService {
         }
         for (String groupKey : new LinkedHashSet<>(groupKeys)) {
             ClusterComponentState state = requireState(job, groupKey);
-            boolean destructive = isRemoval(job);
+            String action = action(job, groupKey);
+            boolean destructive = !"install".equals(action);
             if (destructive && !Set.of(ClusterComponentState.INSTALLED, ClusterComponentState.FAILED)
                     .contains(state.getStatus())) {
                 throw new IllegalStateException("组件组当前不可卸载或重装: " + groupKey);
@@ -46,8 +48,8 @@ public class ComponentInstallationStateService {
                             && ClusterComponentState.INSTALLED.equals(state.getStatus()))) {
                 throw new IllegalStateException("组件组当前不可安装: " + groupKey);
             }
-            state.markRunning(UNINSTALL_JOB_TYPE.equals(job.getType()) ? ClusterComponentState.UNINSTALLING
-                    : REINSTALL_JOB_TYPE.equals(job.getType()) ? ClusterComponentState.REINSTALLING
+            state.markRunning("uninstall".equals(action) ? ClusterComponentState.UNINSTALLING
+                    : "reinstall".equals(action) ? ClusterComponentState.REINSTALLING
                     : ClusterComponentState.INSTALLING, job.getId());
             states.save(state);
         }
@@ -60,7 +62,7 @@ public class ComponentInstallationStateService {
         if (state == null) return;
         List<JobStep> groupSteps = groupSteps(job.getId(), groupKey);
         if (!groupSteps.isEmpty() && groupSteps.stream().allMatch(ComponentInstallationStateService::satisfied)) {
-            markSatisfied(state, job);
+            markSatisfied(state, job, groupKey);
             states.save(state);
         }
     }
@@ -81,15 +83,15 @@ public class ComponentInstallationStateService {
             if (state == null) continue;
             List<JobStep> groupSteps = groupSteps(job.getId(), groupKey);
             if (groupSteps.stream().allMatch(ComponentInstallationStateService::satisfied)) {
-                markSatisfied(state, job);
+                markSatisfied(state, job, groupKey);
             } else if (groupSteps.stream().anyMatch(step -> "failed".equals(step.getStatus()))) {
-                state.markFailed(failureCode(job, "FAILED"), job.getId());
+                state.markFailed(failureCode(job, groupKey, "FAILED"), job.getId());
             } else if (success) {
                 state.markFailed("COMPONENT_STATE_INCOMPLETE", job.getId());
             } else if (groupSteps.stream().allMatch(ComponentInstallationStateService::notStarted)) {
-                state.restoreBeforeOperation();
+                restoreUnstarted(state, job, groupKey);
             } else {
-                state.markFailed(failureCode(job, "FAILED"), job.getId());
+                state.markFailed(failureCode(job, groupKey, "FAILED"), job.getId());
             }
             states.save(state);
         }
@@ -103,11 +105,11 @@ public class ComponentInstallationStateService {
             if (state == null) continue;
             List<JobStep> groupSteps = groupSteps(job.getId(), groupKey);
             if (groupSteps.stream().allMatch(ComponentInstallationStateService::satisfied)) {
-                markSatisfied(state, job);
+                markSatisfied(state, job, groupKey);
             } else if (groupSteps.stream().allMatch(ComponentInstallationStateService::notStarted)) {
-                state.restoreBeforeOperation();
+                restoreUnstarted(state, job, groupKey);
             } else {
-                state.markFailed(failureCode(job, "INTERRUPTED"), job.getId());
+                state.markFailed(failureCode(job, groupKey, "INTERRUPTED"), job.getId());
             }
             states.save(state);
         }
@@ -119,7 +121,7 @@ public class ComponentInstallationStateService {
         for (String groupKey : groupKeys(job.getId())) {
             ClusterComponentState state = stateOwnedBy(job, groupKey);
             if (state == null) continue;
-            state.restoreBeforeOperation();
+            restoreUnstarted(state, job, groupKey);
             states.save(state);
         }
     }
@@ -168,20 +170,33 @@ public class ComponentInstallationStateService {
 
     public static boolean supportsJobType(String jobType) {
         return JOB_TYPE.equals(jobType) || UNINSTALL_JOB_TYPE.equals(jobType)
-                || REINSTALL_JOB_TYPE.equals(jobType) || "install".equals(jobType);
+                || DEPLOY_JOB_TYPE.equals(jobType) || REINSTALL_JOB_TYPE.equals(jobType) || "install".equals(jobType);
     }
 
-    private static boolean isRemoval(Job job) {
-        return UNINSTALL_JOB_TYPE.equals(job.getType()) || REINSTALL_JOB_TYPE.equals(job.getType());
+    private void restoreUnstarted(ClusterComponentState state, Job job, String groupKey) {
+        // 批量重装已保存目标配置，尚未执行时远端仍是旧配置，必须保留待重装提示。
+        if (DEPLOY_JOB_TYPE.equals(job.getType()) && "reinstall".equals(action(job, groupKey))) {
+            state.markFailed("COMPONENT_REINSTALL_NOT_STARTED", job.getId());
+        } else {
+            state.restoreBeforeOperation();
+        }
     }
 
-    private static void markSatisfied(ClusterComponentState state, Job job) {
-        if (UNINSTALL_JOB_TYPE.equals(job.getType())) state.markUninstalled(job.getId());
+    private String action(Job job, String groupKey) {
+        if (UNINSTALL_JOB_TYPE.equals(job.getType())) return "uninstall";
+        if (REINSTALL_JOB_TYPE.equals(job.getType())) return "reinstall";
+        if (!DEPLOY_JOB_TYPE.equals(job.getType())) return "install";
+        List<JobStep> group = groupSteps(job.getId(), groupKey);
+        boolean removal = group.stream().anyMatch(step -> ("uninstall-component-" + groupKey).equals(step.getStepKey()));
+        return removal ? (group.size() > 1 ? "reinstall" : "uninstall") : "install";
+    }
+
+    private void markSatisfied(ClusterComponentState state, Job job, String groupKey) {
+        if ("uninstall".equals(action(job, groupKey))) state.markUninstalled(job.getId());
         else state.markInstalled(null, job.getId());
     }
 
-    private static String failureCode(Job job, String suffix) {
-        return "COMPONENT_" + (UNINSTALL_JOB_TYPE.equals(job.getType()) ? "UNINSTALL"
-                : REINSTALL_JOB_TYPE.equals(job.getType()) ? "REINSTALL" : "INSTALL") + "_" + suffix;
+    private String failureCode(Job job, String groupKey, String suffix) {
+        return "COMPONENT_" + action(job, groupKey).toUpperCase(java.util.Locale.ROOT) + "_" + suffix;
     }
 }

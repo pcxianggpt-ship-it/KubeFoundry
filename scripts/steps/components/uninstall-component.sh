@@ -80,6 +80,7 @@ load_inventory() {
     kubectl --request-timeout=30s get persistentvolumes -o "go-template=${template}" >> "${inventory}"
     while IFS='|' read -r kind ns name uid manager component release release_ns owner_uids pvc_names instance tenant volume claim_ns claim_name claim_uid policy provisioner path hpa_kind hpa_name job_state; do
         [ -n "${uid}" ] || continue
+        [[ "${uid}" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || { log_error "资源清单包含无效 UID，已停止卸载"; exit 64; }
         present["${uid}"]=1
         kinds["${uid}"]="${kind}"; names["${uid}"]="${name}"; spaces["${uid}"]="${ns}"
         managers["${uid}"]="${manager}"; groups["${uid}"]="${component}"; owners["${uid}"]="${owner_uids}"
@@ -207,7 +208,11 @@ fi
 # 仅 rollout status 不能证明缩容后的终止中 Pod 已退出，需继续逐个等待删除。
 for uid in "${!owned[@]}"; do
     [ "${kinds[${uid}]}" = Deployment ] || continue
-    kubectl --request-timeout=30s scale deployment "${names[${uid}]}" --namespace "${namespace}" --replicas=0
+    # UID test 与缩容在同一 PATCH 原子执行，不能缩容审计后出现的同名 Deployment。
+    if ! kubectl --request-timeout=30s patch Deployment "${names[${uid}]}" --namespace "${namespace}" --type=json \
+            -p '[{"op":"test","path":"/metadata/uid","value":"'"${uid}"'"},{"op":"add","path":"/spec/replicas","value":0}]'; then
+        log_error "组件 Deployment UID 条件缩容失败，已停止卸载: ${names[${uid}]}"; exit 1
+    fi
     kubectl --request-timeout=30s rollout status "deployment/${names[${uid}]}" --namespace "${namespace}" --timeout=120s
 done
 load_inventory
@@ -222,8 +227,11 @@ done
 for uid in "${!present[@]}"; do
     [ -n "${owned[${uid}]:-}" ] || continue
     case "${kinds[${uid}]}" in StatefulSet|DaemonSet)
-        kubectl --request-timeout=30s patch "${kinds[${uid}]}" "${names[${uid}]}" --namespace "${namespace}" --type=merge \
-            -p '{"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":"'"${group}"'"}}}}}'
+        # merge patch 保留其他模板标签；服务端 UID 不可变校验拒绝修改同名替代对象。
+        if ! kubectl --request-timeout=30s patch "${kinds[${uid}]}" "${names[${uid}]}" --namespace "${namespace}" --type=merge \
+                -p '{"metadata":{"uid":"'"${uid}"'"},"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":"'"${group}"'"}}}}}'; then
+            log_error "工作负载模板 UID 条件更新失败，已停止卸载: ${kinds[${uid}]}/${names[${uid}]}"; exit 1
+        fi
         generation=$(kubectl --request-timeout=30s get "${kinds[${uid}]}" "${names[${uid}]}" --namespace "${namespace}" -o jsonpath='{.metadata.generation}')
         [[ "${generation}" =~ ^[1-9][0-9]*$ ]] || { log_error "工作负载 generation 无效，已停止卸载"; exit 64; }
         kubectl --request-timeout=30s wait "--for=jsonpath={.status.observedGeneration}=${generation}" \
@@ -257,6 +265,66 @@ for kind in "${runtime_kinds[@]}"; do
     done
 done
 
+# kubectl 1.30 的 --raw 配合 -f 会发送 DELETE 正文；普通按名称 delete 不携带 UID 前置条件。
+# 将最终删除和等待绑定清单中的 UID，防止审计后出现的同名资源被误删。
+delete_owned_resource() {
+    local kind="$1" name="$2" ns="$3" expected_uid="$4" api resource url current_uid deadline
+    [[ "${name}" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] \
+        && [[ "${ns}" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] \
+        && [[ "${expected_uid}" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] \
+        || { log_error "删除目标名称、命名空间或审计 UID 无效，已停止卸载"; return 64; }
+    case "${kind}" in
+        Deployment) api=/apis/apps/v1; resource=deployments ;;
+        DaemonSet) api=/apis/apps/v1; resource=daemonsets ;;
+        StatefulSet) api=/apis/apps/v1; resource=statefulsets ;;
+        ReplicaSet) api=/apis/apps/v1; resource=replicasets ;;
+        CronJob) api=/apis/batch/v1; resource=cronjobs ;;
+        Job) api=/apis/batch/v1; resource=jobs ;;
+        Ingress) api=/apis/networking.k8s.io/v1; resource=ingresses ;;
+        NetworkPolicy) api=/apis/networking.k8s.io/v1; resource=networkpolicies ;;
+        HorizontalPodAutoscaler) api=/apis/autoscaling/v2; resource=horizontalpodautoscalers ;;
+        PodDisruptionBudget) api=/apis/policy/v1; resource=poddisruptionbudgets ;;
+        ReplicationController) api=/api/v1; resource=replicationcontrollers ;;
+        Pod) api=/api/v1; resource=pods ;;
+        Service) api=/api/v1; resource=services ;;
+        Endpoints) api=/api/v1; resource=endpoints ;;
+        PersistentVolumeClaim) api=/api/v1; resource=persistentvolumeclaims ;;
+        *) log_error "没有经过审核的资源删除接口: ${kind}"; return 64 ;;
+    esac
+    url="${api}/namespaces/${ns}/${resource}/${name}"
+    printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"},"propagationPolicy":"Orphan"}\n' \
+        "${expected_uid}" > "${work_dir}/delete-options.json"
+    if ! kubectl --request-timeout=30s delete --raw="${url}" -f "${work_dir}/delete-options.json" \
+            > "${work_dir}/delete-result" 2>&1; then
+        # raw 分支不实现 --ignore-not-found。仅 API 明确 NotFound 且复查仍不存在时允许继续。
+        # UID 冲突、鉴权或网络失败都必须停止，不能因稍后对象又消失而掩盖错误。
+        if grep -F 'Error from server (NotFound):' "${work_dir}/delete-result" >/dev/null; then
+            current_uid=$(kubectl --request-timeout=30s get "${kind}" "${name}" --namespace "${ns}" \
+                --ignore-not-found -o jsonpath='{.metadata.uid}')
+            [ -n "${current_uid}" ] || return 0
+        fi
+        cat "${work_dir}/delete-result" >&2
+        log_error "受管资源 UID 条件删除失败，已停止后续清除: ${kind}/${name}"
+        return 1
+    fi
+    # raw 仅提交请求，不等待终止；仍须等原对象完全消失后才能处理后续工作负载和 PVC。
+    deadline=$((SECONDS + 120))
+    while true; do
+        current_uid=$(kubectl --request-timeout=30s get "${kind}" "${name}" --namespace "${ns}" \
+            --ignore-not-found -o jsonpath='{.metadata.uid}')
+        [ -n "${current_uid}" ] || break
+        [ "${current_uid}" = "${expected_uid}" ] || {
+            log_error "删除等待期间资源身份已变化，已停止后续清除: ${kind}/${name}"; return 64;
+        }
+        [ "${SECONDS}" -lt "${deadline}" ] || {
+            log_error "等待受管资源删除超时，已停止后续清除: ${kind}/${name}"; return 1;
+        }
+        sleep 1
+    done
+    log_info "已删除受管资源: ${kind}/${name}"
+    return 0
+}
+
 # orphan 保留凭据、PVC 和 CR 配置。每轮再次发现控制器退出期间产生的子资源。
 # 不删除 Namespace、CRD、OpenEBS、StorageClass、Secret、ConfigMap 或宿主目录。
 for ((round = 0; round < 4; round++)); do
@@ -267,8 +335,7 @@ for ((round = 0; round < 4; round++)); do
             [ -n "${owned[${uid}]:-}" ] && [ "${kinds[${uid}]}" = "${kind}" ] || continue
             found=1
             [ "${round}" -lt 3 ] || { log_error "组件运行资源仍被重建，已停止后续清除"; exit 64; }
-            kubectl --request-timeout=30s delete "${kind}" "${names[${uid}]}" --namespace "${spaces[${uid}]}" \
-                --cascade=orphan --ignore-not-found --wait=true --timeout=120s
+            delete_owned_resource "${kind}" "${names[${uid}]}" "${spaces[${uid}]}" "${uid}"
         done
     done
     [ "${found}" -ne 0 ] || break
@@ -287,7 +354,7 @@ if [ "${data_mode}" = clear ]; then
     done
     for uid in "${!clear_pvcs[@]}"; do
         [ -n "${present[${uid}]:-}" ] || continue
-        kubectl --request-timeout=30s delete pvc "${names[${uid}]}" --namespace "${namespace}" --wait=true --timeout=120s
+        delete_owned_resource PersistentVolumeClaim "${names[${uid}]}" "${namespace}" "${uid}"
     done
     for pv in "${!clear_pvs[@]}"; do
         kubectl --request-timeout=30s wait --for=delete "pv/${names[${pv}]}" --timeout=120s

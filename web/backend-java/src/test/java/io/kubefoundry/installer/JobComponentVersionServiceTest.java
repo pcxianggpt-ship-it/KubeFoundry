@@ -45,6 +45,26 @@ class JobComponentVersionServiceTest {
         assertThat(service.report(70).items()).isEmpty();
     }
 
+    @Test void malformedHelmOutputKeepsPodEvidenceAndDigestOnlyImagesRemainUnverified() throws Exception {
+        var image = new PlannedComponentVersions.Version("app", "kubemate", "kubemate", "1.30.2.7", "image",
+                "registry:5000/amarsoft/kubemate:1.30.2.7", "app.yaml");
+        var unknown = new PlannedComponentVersions.Version("unknown", "kubemate", "kubemate", "未知", "image",
+                "registry:5000/amarsoft/kubemate:latest", "app.yaml");
+        var helm = new PlannedComponentVersions.Version("helm", "redis_sentinel", "redis", "8.2.1", "helm", "redis-28.0.12", "Chart.yaml");
+        String pod = "__KF_POD__kubemate-system|app|app|registry:5000/amarsoft/kubemate@sha256:actual-image|sha256:actual-image\n";
+        for (String malformed : List.of("broken-json", "null", "{}")) {
+            var rows = service.workloads(List.of(image, unknown, helm), pod + "__KF_HELM__" + malformed);
+            assertThat(rows).hasSize(3);
+            assertThat(rows.get(0).actual()).isEqualTo("sha256:actual-image");
+            assertThat(rows.get(0).status()).isEqualTo("unverified");
+            assertThat(rows.get(1).status()).isEqualTo("unverified");
+            assertThat(rows.get(2).actual()).isEmpty();
+        }
+        var rows = service.workloads(List.of(helm), "__KF_HELM__[{\"namespace\":\"redis-sentinel\",\"name\":\"redis\",\"chart\":\"redis-sentinel-28.0.12\",\"app_version\":\"8.2.1\"}]");
+        assertThat(rows.get(0).status()).isEqualTo("unverified");
+        assertThat(rows.get(0).actual()).isEmpty();
+    }
+
     @Test void savesPerNodeActualVersionsAndLeavesConnectionFailuresUnverified() throws Exception {
         var confirmations = mock(InstallConfirmationRepository.class);
         var snapshots = mock(InstallationSnapshotService.class);

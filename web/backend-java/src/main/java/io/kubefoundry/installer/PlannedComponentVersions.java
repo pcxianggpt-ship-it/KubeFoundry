@@ -23,26 +23,7 @@ public class PlannedComponentVersions {
                 snapshot.kubernetesVersion(), "binary", "kubelet", "安装配置"));
         for (InstallStep step : plan.steps()) {
             if ("16-install-containerd".equals(step.key())) {
-                String architecture = snapshot.nodes().stream().filter(node -> node.roles().contains("control_plane"))
-                        .findFirst().orElseThrow().architecture();
-                if (architecture.equals("x86_64")) architecture = "amd64";
-                if (architecture.equals("aarch64")) architecture = "arm64";
-                final String arch = architecture;
-                String directory = snapshot.runtimeSettings().values().stream()
-                        .map(runtime -> runtime.paths().get("container_runtime")).filter(Objects::nonNull)
-                        .findFirst().orElseThrow(() -> new IllegalArgumentException("缺少容器运行时介质目录"));
-                Pattern filename = Pattern.compile("containerd-([0-9]+\\.[0-9]+\\.[0-9]+)-linux-" + arch + "\\.tar\\.gz");
-                try (var files = Files.list(Path.of(directory))) {
-                    List<Path> selected = files.filter(path -> filename.matcher(path.getFileName().toString()).matches()).toList();
-                    if (selected.size() != 1 || !Files.isRegularFile(selected.get(0), LinkOption.NOFOLLOW_LINKS)) {
-                        throw new IllegalArgumentException("无法唯一确定 containerd 离线介质版本");
-                    }
-                    String name = selected.get(0).getFileName().toString();
-                    var matcher = filename.matcher(name);
-                    matcher.matches();
-                    versions.put("containerd", new Version("containerd", "containerd", "containerd",
-                            matcher.group(1), "binary", "containerd", name));
-                } catch (IOException exception) { throw new IllegalArgumentException("无法读取 containerd 介质版本"); }
+                versions.put("containerd", runtimeVersion(snapshot, step));
             }
             for (InstallStep.Resource resource : step.resources()) {
                 if (resource.localPath() == null || !"directory".equals(resource.kind())) continue;
@@ -65,6 +46,35 @@ public class PlannedComponentVersions {
             }
         }
         return List.copyOf(versions.values());
+    }
+
+    private Version runtimeVersion(InstallationSnapshotPayload snapshot, InstallStep step) {
+        try {
+            if (step.script() == null || !Files.isRegularFile(step.script(), LinkOption.NOFOLLOW_LINKS)
+                    || Files.size(step.script()) > 1_048_576) throw new IllegalArgumentException("无法读取容器运行时安装脚本");
+            var match = Pattern.compile("(?m)^\\s*tar\\s+[^\\n]*?containerd-([0-9]+\\.[0-9]+\\.[0-9]+)-linux-\\$\\{ARCH\\}\\.tar\\.gz").matcher(Files.readString(step.script()));
+            Set<String> selected = new LinkedHashSet<>();
+            while (match.find()) selected.add(match.group(1));
+            if (selected.size() != 1) throw new IllegalArgumentException("无法确定安装脚本实际使用的 containerd 版本");
+            String version = selected.iterator().next(), primaryFile = null;
+            for (var node : snapshot.nodes()) {
+                String architecture = switch (node.architecture()) {
+                    case "x86_64", "amd64" -> "amd64";
+                    case "aarch64", "arm64" -> "arm64";
+                    default -> throw new IllegalArgumentException("容器运行时节点架构无效");
+                };
+                var settings = snapshot.runtimeSettings().get(node.id());
+                String directory = settings == null ? null : settings.paths().get("container_runtime");
+                if (directory == null || directory.isBlank()) throw new IllegalArgumentException("缺少节点容器运行时介质目录");
+                String file = "containerd-" + version + "-linux-" + architecture + ".tar.gz";
+                if (!Files.isRegularFile(Path.of(directory).resolve(file), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalArgumentException("缺少安装脚本实际使用的 containerd 介质: " + file);
+                }
+                if (node.roles().contains("control_plane")) primaryFile = file;
+            }
+            if (primaryFile == null) throw new IllegalArgumentException("容器运行时版本缺少控制节点来源");
+            return new Version("containerd", "containerd", "containerd", version, "binary", "containerd", primaryFile);
+        } catch (IOException exception) { throw new IllegalArgumentException("无法读取 containerd 安装版本"); }
     }
 
     private void readChartArchive(Path path, InstallStep step, Map<String, Version> versions) throws IOException {

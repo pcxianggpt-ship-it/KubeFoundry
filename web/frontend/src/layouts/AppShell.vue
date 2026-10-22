@@ -136,7 +136,7 @@ const sectionRoute = computed(() => ({ name: recoverySection.value ? 'cluster-re
 const pageContext = computed(() => {
   if (route?.params?.jobId) return '任务进度';
   const context = { 'cluster-info': '集群信息', nodes: '服务器节点', components: 'Kubemate 组件', precheck: '部署预检查' };
-  return context[route?.params?.stage] || ({ 'install-overview': '安装概览', 'component-management': '组件管理', 'install-confirm': '安装确认', 'reset-confirm': '远程重置', 'recovery-overview': '集群维护', 'install-precheck': '部署预检查' }[route?.name]) || 'Kubernetes 部署工作区';
+  return context[route?.params?.stage] || ({ 'install-overview': '安装概览', 'component-management': 'Kubemate 组件管理', 'install-confirm': '安装确认', 'reset-confirm': '远程重置', 'recovery-overview': '集群维护', 'install-precheck': '部署预检查' }[route?.name]) || 'Kubernetes 部署工作区';
 });
 
 const navigationOpen = ref(false);

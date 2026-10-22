@@ -7,6 +7,7 @@ const EXPECTED_EXPORTS = [
   'createCluster',
   'createNode',
   'deleteNode',
+  'deployComponents',
   'getCluster',
   'getClusterJob',
   'getClusterSettings',

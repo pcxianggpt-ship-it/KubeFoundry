@@ -168,7 +168,7 @@ describe('AppShell', () => {
     expect(wrapper.get('.primary-navigation .is-section-active').attributes('href')).toBe('/cluster-install');
     if (theme === 'apple') {
       expect(wrapper.get('.app-section-title').text()).toBe('集群安装');
-      expect(wrapper.get('.app-section-context').text()).toBe('组件管理');
+      expect(wrapper.get('.app-section-context').text()).toBe('Kubemate 组件管理');
     }
     await router.push('/cluster-install/42/jobs/81');
     expect(wrapper.get('.primary-navigation .is-section-active').text()).toContain('集群安装');

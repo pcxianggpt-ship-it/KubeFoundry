@@ -85,6 +85,14 @@
             <td>{{ formatUpdatedAt(cluster.updated_at) }}</td>
             <td class="cluster-row__action-cell">
               <RouterLink
+                v-if="mode === 'install'"
+                data-testid="install-cluster-detail"
+                class="cluster-row__action cluster-row__detail-action"
+                :to="{ name: 'install-overview', params: { clusterId: String(cluster.id) } }"
+              >
+                详情
+              </RouterLink>
+              <RouterLink
                 v-if="presentation(cluster).to"
                 class="cluster-row__action"
                 :to="presentation(cluster).to"
@@ -130,6 +138,7 @@ const props = defineProps({
 });
 
 const validStages = new Set(['cluster-info', 'nodes', 'components', 'precheck']);
+const componentJobTypes = ['component_install', 'component_uninstall', 'component_reinstall', 'component_deploy'];
 const clusters = ref([]);
 const loading = ref(true);
 const errorMessage = ref('');
@@ -170,10 +179,10 @@ async function enrichClusterStatus(cluster, mode) {
       .slice()
       .sort((left, right) => Number(right.id || 0) - Number(left.id || 0));
     if (mode === 'recovery') {
-      return { ...cluster, recovery_running: jobs.some((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'etcd_import'].includes(job.job_type)
+      return { ...cluster, recovery_running: jobs.some((job) => ['precheck', 'install', ...componentJobTypes, 'reset', 'restore', 'etcd_import'].includes(job.job_type)
         && ['pending', 'running'].includes(job.status)), latest_reset: jobs.find((job) => job.job_type === 'reset') };
     }
-    const install = jobs.find((job) => ['install', 'component_install'].includes(job.job_type));
+    const install = jobs.find((job) => ['install', ...componentJobTypes].includes(job.job_type));
     if (install) {
       if (['pending', 'running'].includes(install.status)) {
         return { ...cluster, status: 'installing', active_job_id: install.id };

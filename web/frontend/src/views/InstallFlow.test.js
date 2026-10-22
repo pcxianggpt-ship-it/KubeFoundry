@@ -121,54 +121,55 @@ describe('安装流程', () => {
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
   });
 
-  it('安装概览引导已安装集群进入独立维护模块', async () => {
+  it('安装概览不在顶部提供组件管理和恢复入口，维护页仍保持独立路由', async () => {
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'installed', configuration_locked: true });
     listJobs.mockResolvedValue({ items: [] });
     const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
 
     expect(wrapper.get('[data-testid="start-install-from-overview"]').attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-testid="reset-cluster-from-overview"]').exists()).toBe(false);
-    await wrapper.get('[data-testid="cluster-recovery-from-overview"]').trigger('click');
-    await flushPromises();
-
-    expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/42');
+    expect(wrapper.find('.page-header [data-testid="component-management-from-overview"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="cluster-recovery-from-overview"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="component-management-from-overview"]').attributes('href')).toBe('/cluster-install/42/components');
+    expect(wrapper.text()).toContain('Kubemate 组件管理');
+    expect(wrapper.get('#install-history-title').text()).toBe('安装与组件管理任务记录');
+    expect(router.resolve('/cluster-recovery/42').name).toBe('recovery-overview');
   });
 
-  it('初次安装失败但配置仍锁定时提供重置入口', async () => {
+  it('初次安装失败但配置仍锁定时不在安装概览显示恢复入口', async () => {
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'install_failed', configuration_locked: true });
     listJobs.mockResolvedValue({ items: [{ id: 88, cluster_id: 42, job_type: 'install', status: 'failed' }] });
-    const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
+    const { wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
 
-    await wrapper.get('[data-testid="cluster-recovery-from-overview"]').trigger('click');
-    await flushPromises();
-
-    expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/42');
+    expect(wrapper.find('[data-testid="cluster-recovery-from-overview"]').exists()).toBe(false);
   });
 
-  it('存量集群可从安装概览启动组件补装任务', async () => {
+  it('存量集群可从安装概览进入 Kubemate 组件管理页面，不直接启动任务', async () => {
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'installed', configuration_locked: true });
     listJobs.mockResolvedValue({ items: [] });
-    startComponentInstall.mockResolvedValue({ job_id: 123, status: 'pending' });
     const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
 
-    await wrapper.get('[data-testid="start-component-install"]').trigger('click');
+    const componentManagementLink = wrapper.get('[data-testid="component-management-from-overview"]');
+    expect(componentManagementLink.text()).toBe('进入组件管理');
+    expect(componentManagementLink.attributes('href')).toBe('/cluster-install/42/components');
+    await componentManagementLink.trigger('click');
     await flushPromises();
 
-    expect(startComponentInstall).toHaveBeenCalledWith('42');
-    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/jobs/123');
+    expect(startComponentInstall).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/components');
   });
 
-  it.each(['pending', 'running'])('节点测试 %s 时安装概览禁止基础安装和组件补装', async status => {
+  it.each(['pending', 'running'])('节点测试 %s 时安装概览禁止基础安装但保留组件管理入口', async status => {
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'installed', configuration_locked: true });
     listJobs.mockResolvedValue({ items: [{ id: 124, cluster_id: 42, job_type: 'node_test', status }] });
     const { router, wrapper } = await mountAt(InstallOverviewView, '/cluster-install/42/overview');
     expect(wrapper.get('[data-testid="start-install-from-overview"]').attributes('disabled')).toBeDefined();
-    expect(wrapper.get('[data-testid="start-component-install"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="component-management-from-overview"]').attributes('href')).toBe('/cluster-install/42/components');
     expect(wrapper.get('.inline-state').text()).toContain('节点测试正在执行');
     expect(wrapper.get('.inline-state a').attributes('href')).toBe('/cluster-install/42/jobs/124');
-    await wrapper.get('[data-testid="start-component-install"]').trigger('click');
+    await wrapper.get('[data-testid="component-management-from-overview"]').trigger('click');
+    await flushPromises();
     expect(startComponentInstall).not.toHaveBeenCalled();
-    expect(router.currentRoute.value.name).toBe('install-overview');
+    expect(router.currentRoute.value.name).toBe('component-management');
   });
 
   it.each([
@@ -176,6 +177,7 @@ describe('安装流程', () => {
     ['component_install', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
     ['component_uninstall', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
     ['component_reinstall', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
+    ['component_deploy', '返回组件管理', '/cluster-install/42/components', '组件管理', '/cluster-install/42/components'],
     ['reset', '返回恢复及重置', '/cluster-recovery/42', '集群恢复及重置', '/cluster-recovery'],
     ['restore', '返回恢复及重置', '/cluster-recovery/42', '集群恢复及重置', '/cluster-recovery']
   ])('%s 任务提供对应模块的返回入口', async (jobType, backLabel, backPath, breadcrumbLabel, toolbarPath) => {

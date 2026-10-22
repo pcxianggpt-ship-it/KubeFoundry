@@ -9,10 +9,11 @@
     </div>
     <el-progress v-if="uploading" :percentage="progress" :aria-label="`快照上传进度 ${progress}%`" />
     <p v-if="error" role="alert" class="form-error">{{ error }}</p>
+    <div v-if="recordError" role="alert" class="form-error"><p>{{ recordError }}</p><el-button data-testid="retry-import-records" :loading="loading" @click="load">重试导入记录</el-button></div>
     <p v-if="loading && !records.length" role="status">正在读取导入记录…</p>
     <ul v-else class="import-records" aria-label="快照导入记录">
       <li v-for="record in records" :key="record.id">
-        <div><strong>{{ record.filename }}</strong><small>{{ record.message }}</small><small v-if="record.cleanup_pending && ['ready', 'failed'].includes(record.status)" role="status">私有暂存清理待重试，再次导入或重启管理端时自动回收。</small></div>
+        <div><strong>{{ record.filename }}</strong><small>{{ record.message }}</small><small v-if="record.revision">revision {{ record.revision }}</small><small v-if="record.cleanup_pending && ['ready', 'failed'].includes(record.status)" role="status">私有暂存清理待重试，再次导入或重启管理端时自动回收。</small></div>
         <el-tag :type="record.status === 'ready' ? 'success' : record.status === 'failed' ? 'danger' : 'info'">{{ labels[record.status] || '等待处理' }}</el-tag>
         <RouterLink :to="{ name: 'recovery-job-execution', params: { clusterId: String(clusterId), jobId: String(record.job_id) } }">查看导入任务 #{{ record.job_id }}</RouterLink>
       </li>
@@ -29,12 +30,13 @@ const props = defineProps({ clusterId: { type: [String, Number], required: true 
 const emit = defineEmits(['imported', 'processing']);
 const labels = { queued: '等待校验', transferring: '传输中', validating: '校验中', registering: '登记中', ready: '可选择恢复', failed: '导入失败' };
 const records = ref([]), file = ref(null), error = ref(''), loading = ref(true), uploading = ref(false), progress = ref(0), inputKey = ref(0);
+const recordError = ref('');
 const processing = computed(() => records.value.some(record => !['ready', 'failed'].includes(record.status)));
 watch(() => processing.value || uploading.value, value => emit('processing', value), { immediate: true });
 const notified = new Set();
 let controller, timer, sequence = 0, disposed = false;
 onMounted(load);
-watch(() => props.clusterId, () => { controller?.abort(); clearTimeout(timer); records.value = []; file.value = null; inputKey.value++; notified.clear(); load(); });
+watch(() => props.clusterId, () => { controller?.abort(); clearTimeout(timer); records.value = []; file.value = null; error.value = ''; recordError.value = ''; inputKey.value++; notified.clear(); load(); });
 onBeforeUnmount(() => { disposed = true; sequence++; controller?.abort(); clearTimeout(timer); });
 function selectFile(event) { file.value = event.target.files?.[0] || null; error.value = ''; }
 async function load() {
@@ -45,10 +47,11 @@ async function load() {
     const values = await listEtcdImports(props.clusterId);
     if (request !== sequence || disposed) return;
     records.value = Array.isArray(values) ? values : values.items || [];
+    recordError.value = '';
     for (const record of records.value.filter(value => value.status === 'ready')) {
       if (!notified.has(record.id)) { notified.add(record.id); emit('imported'); }
     }
-  } catch (failure) { if (request === sequence && !disposed) error.value = safeErrorMessage(failure, '导入记录加载失败'); }
+  } catch (failure) { if (request === sequence && !disposed) recordError.value = safeErrorMessage(failure, '导入记录加载失败'); }
   finally {
     if (request === sequence && !disposed) { loading.value = false; if (processing.value) timer = setTimeout(load, 2000); }
   }

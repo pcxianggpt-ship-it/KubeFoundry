@@ -21,7 +21,7 @@ public class JobComponentVersionService {
             """;
     static final String WORKLOAD_COMMAND = """
             KUBECONFIG=/etc/kubernetes/admin.conf timeout 30s kubectl --request-timeout=20s get pods -A -o go-template='{{range .items}}{{$pod := .}}{{range .status.containerStatuses}}__KF_POD__{{$pod.metadata.namespace}}|{{$pod.metadata.name}}|{{.name}}|{{.image}}|{{.imageID}}{{"\\n"}}{{end}}{{end}}' 2>/dev/null || true
-            printf '__KF_HELM__'; timeout 20s helm list -A -o json 2>/dev/null || printf '[]'
+            printf '__KF_HELM__'; KUBECONFIG=/etc/kubernetes/admin.conf timeout 20s helm list -A -o json 2>/dev/null || printf '[]'
             printf '\\n'
             """;
     public record Row(String key, String name, String target, String planned, String actual,
@@ -108,6 +108,13 @@ public class JobComponentVersionService {
 
     List<Row> workloads(List<PlannedComponentVersions.Version> expected, String output) throws java.io.IOException {
         List<Row> rows = new ArrayList<>();
+        String json = output.lines().filter(line -> line.startsWith("__KF_HELM__"))
+                .map(line -> line.substring(11)).findFirst().orElse("[]");
+        JsonNode releases;
+        try {
+            releases = mapper.readTree(json);
+            if (releases == null || !releases.isArray()) releases = mapper.createArrayNode();
+        } catch (java.io.IOException exception) { releases = mapper.createArrayNode(); }
         for (var version : expected) {
             if (version.kind().equals("binary")) continue;
             boolean found = false;
@@ -126,11 +133,9 @@ public class JobComponentVersionService {
                     found = true;
                 }
             } else if (version.kind().equals("helm")) {
-                String json = output.lines().filter(line -> line.startsWith("__KF_HELM__"))
-                        .map(line -> line.substring(11)).findFirst().orElse("[]");
-                for (JsonNode release : mapper.readTree(json)) {
+                for (JsonNode release : releases) {
                     if (!release.path("namespace").asText().equals(namespace(version.component()))) continue;
-                    if (!release.path("chart").asText().startsWith(version.name() + "-")) continue;
+                    if (!release.path("chart").asText().matches(Pattern.quote(version.name()) + "-v?[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?")) continue;
                     rows.add(row(version, release.path("namespace").asText() + "/" + release.path("name").asText(),
                             release.path("app_version").asText(), release.path("chart").asText(), "Helm release 元数据"));
                     found = true;
@@ -143,9 +148,17 @@ public class JobComponentVersionService {
 
     private Row row(PlannedComponentVersions.Version version, String target, String actual, String reference, String source) {
         String status = actual.isBlank() ? "unverified" : actual.replaceFirst("^v", "").equals(version.version().replaceFirst("^v", "")) ? "matched" : "mismatch";
+        String detail = actual.isBlank() ? "未检测到版本，可能未安装或采集失败" : "";
+        if (version.version().isBlank() || version.version().equals("未知")) {
+            status = "unverified";
+            detail = "计划版本未知，无法核对实际值";
+        } else if (version.kind().equals("image") && actual.startsWith("sha256:") && !version.version().startsWith("sha256:")) {
+            status = "unverified";
+            detail = "仅检测到镜像摘要，无法核对计划标签";
+        }
         if (version.kind().equals("helm") && !actual.isBlank() && !reference.equals(version.reference())) status = "mismatch";
         return new Row(version.key() + ":" + target, version.name(), target, version.version(), actual, reference, status,
-                source, actual.isBlank() ? "未检测到版本，可能未安装或采集失败" : "");
+                source, detail);
     }
     private String binaryVersion(String output, String prefix) {
         String line = output.lines().filter(value -> value.startsWith(prefix)).map(value -> value.substring(prefix.length())).findFirst().orElse("");

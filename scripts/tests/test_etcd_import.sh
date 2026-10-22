@@ -67,4 +67,45 @@ if KF_TEST_REMOVE_FAIL=1 bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$T
 bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1
 [ ! -e "$inspect" ] && [ ! -e "$tools/snapshot.db" ] && [ ! -e "$KF_TEST_CONTAINER" ]
 [ -e "$backup/$id" ]
+# 断传留下的敏感副本按任务定点回收，不能清扫其他任务或未知文件。
+printf 'root-partial' > "$tools/snapshot.upload"
+printf 'legacy-partial' > "$tools/.kubefoundry-upload.ABCDEFGHIJ"
+printf 'unrelated' > "$tools/.kubefoundry-upload.keep"
+chmod 0600 "$tools/snapshot.upload" "$tools/.kubefoundry-upload.ABCDEFGHIJ"
+mkdir -p "$KF_SYSTEM_ROOT/tmp"
+chmod 0700 "$KF_SYSTEM_ROOT/tmp"
+transfer="$KF_SYSTEM_ROOT/tmp/kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
+sibling="$KF_SYSTEM_ROOT/tmp/kubefoundry-etcd-import-102-$KF_IMPORT_TOKEN"
+mkdir -m 0700 "$transfer" "$sibling"
+printf 'sudo-partial' > "$transfer/payload"
+chmod 0600 "$transfer/payload"
+chown 1001:1001 "$transfer" "$transfer/payload"
+export KF_SSH_LOGIN_UID=1001
+bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1
+[ ! -e "$tools/snapshot.upload" ] && [ ! -e "$tools/.kubefoundry-upload.ABCDEFGHIJ" ] && [ ! -e "$transfer" ]
+[ -e "$tools/.kubefoundry-upload.keep" ] && [ -d "$sibling" ]
+# 目录含未知文件、属主不符或链接时必须失败，留给上层保留 cleanup_pending。
+mkdir -m 0700 "$transfer"
+chown 1001:1001 "$transfer"
+printf 'unknown' > "$transfer/unknown"
+if bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1; then exit 1; fi
+[ -e "$transfer/unknown" ]
+rm -- "$transfer/unknown"
+chown 1002:1002 "$transfer"
+if bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1; then exit 1; fi
+[ -d "$transfer" ]
+chown 1001:1001 "$transfer"
+ln -s "$backup/$id" "$transfer/payload"
+if bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1; then exit 1; fi
+[ -L "$transfer/payload" ] && [ -e "$backup/$id" ]
+rm -- "$transfer/payload"
+# 工具目录已经不存在时，也要检查固定登录暂存目录，而不是提前宣告清理成功。
+export KF_IMPORT_JOB_ID=103
+missing="$KF_SYSTEM_ROOT/tmp/kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
+mkdir -m 0700 "$missing"
+printf 'private' > "$missing/payload"
+chmod 0600 "$missing/payload"
+chown 1001:1001 "$missing" "$missing/payload"
+bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1
+[ ! -e "$missing" ] && [ -d "$sibling" ]
 printf 'etcd import registration and scoped cleanup tests passed\n'

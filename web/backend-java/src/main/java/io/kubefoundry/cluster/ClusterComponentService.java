@@ -70,6 +70,16 @@ public class ClusterComponentService {
 
     @Transactional
     public ComponentsResponse replace(long clusterId, ComponentsRequest request) {
+        return replaceInternal(clusterId, request, Set.of());
+    }
+
+    /** 仅由组件部署准入事务调用。 */
+    @Transactional
+    public ComponentsResponse replaceForDeployment(long clusterId, ComponentsRequest request, Set<String> groups) {
+        return replaceInternal(clusterId, request, Set.copyOf(groups));
+    }
+
+    private ComponentsResponse replaceInternal(long clusterId, ComponentsRequest request, Set<String> deploymentGroups) {
         Cluster cluster = requireCluster(clusterId);
         admission.requireNoActiveInstallerJob(clusterId);
         if (request == null) throw invalid("请求体不能为空");
@@ -103,7 +113,7 @@ public class ClusterComponentService {
             String config = validateConfig(clusterId, definition, group.config(), group.enabled());
             ClusterComponentState state = states.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
             ClusterComponent old = components.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
-            if (state != null && (ClusterComponentState.INSTALLED.equals(state.getStatus())
+            if (!deploymentGroups.contains(definition.key()) && state != null && (ClusterComponentState.INSTALLED.equals(state.getStatus())
                     || ClusterComponentState.INSTALLING.equals(state.getStatus())
                     || ClusterComponentState.UNINSTALLING.equals(state.getStatus())
                     || ClusterComponentState.REINSTALLING.equals(state.getStatus()))

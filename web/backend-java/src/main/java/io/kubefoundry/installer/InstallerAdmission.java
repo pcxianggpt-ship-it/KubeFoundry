@@ -12,7 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class InstallerAdmission {
 
     private static final List<String> INSTALLER_TYPES = List.of(
-            "install", ComponentInstallationStateService.JOB_TYPE, "component_uninstall", "component_reinstall",
+            "install", ComponentInstallationStateService.JOB_TYPE, "component_uninstall", "component_reinstall", "component_deploy",
             "precheck", "reset", "restore", "etcd_import", "node_test");
     private static final List<String> ACTIVE_STATUSES = List.of("pending", "running");
 

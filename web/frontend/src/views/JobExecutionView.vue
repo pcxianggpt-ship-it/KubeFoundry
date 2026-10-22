@@ -109,7 +109,7 @@ const deploymentUnits = computed(() => groupDeploymentUnits(stages.value));
 const statusTone = computed(() => executionStatusTone(job.value.status));
 const progressState = computed(() => ['failed', 'interrupted'].includes(job.value.status)
   ? 'exception' : ['success', 'partial_success'].includes(job.value.status) ? 'success' : undefined);
-const componentJob = computed(() => ['component_install', 'component_uninstall', 'component_reinstall'].includes(job.value.job_type));
+const componentJob = computed(() => ['component_install', 'component_uninstall', 'component_reinstall', 'component_deploy'].includes(job.value.job_type));
 const recoveryJob = computed(() => ['reset', 'restore', 'etcd_import'].includes(job.value.job_type)
   || (!job.value.job_type && route.name === 'recovery-job-execution'));
 const sectionRoute = computed(() => ({ name: recoveryJob.value ? 'cluster-recovery-list' : 'cluster-install-list' }));
@@ -123,7 +123,7 @@ const retryKind = computed(() => job.value.run_mode === 'rerun' ? '全量重跑'
 const runModeLabel = computed(() => ['resume', 'rerun'].includes(job.value.run_mode)
   ? `${retryKind.value}任务${job.value.source_job_id ? ` · 来源 #${job.value.source_job_id}` : ''}`
   : '正常执行');
-const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', reset: '重置', restore: '恢复', etcd_import: '快照导入', precheck: '预检查', node_test: '节点测试' }[job.value.job_type] || '集群'));
+const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', component_deploy: '组件部署', reset: '重置', restore: '恢复', etcd_import: '快照导入', precheck: '预检查', node_test: '节点测试' }[job.value.job_type] || '集群'));
 const currentStatusLabel = computed(() => job.value.status === 'running' ? `正在${jobTypeLabel.value}` : `${jobTypeLabel.value}${jobStatusLabel(job.value.status)}`);
 const selectedStage = computed(() => stages.value.find((stage) => stage.id === selectedStageId.value));
 const visibleNodes = computed(() => selectedStage.value?.nodes || stages.value.flatMap((stage) => stage.nodes || []));

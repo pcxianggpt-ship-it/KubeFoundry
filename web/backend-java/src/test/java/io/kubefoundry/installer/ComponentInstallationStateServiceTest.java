@@ -151,6 +151,91 @@ class ComponentInstallationStateServiceTest {
         assertThat(fixture.state().getStatus()).isEqualTo(ClusterComponentState.INSTALLED);
     }
 
+    @Test
+    void mixedDeploymentInfersEachGroupsActionAndRestoresUnstartedGroups() {
+        Cluster cluster = mock(Cluster.class);
+        when(cluster.getId()).thenReturn(1L);
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn(9L);
+        when(job.getType()).thenReturn("component_deploy");
+        when(job.getCluster()).thenReturn(cluster);
+        var states = mock(ClusterComponentStateRepository.class);
+        var steps = mock(JobStepRepository.class);
+        var service = new ComponentInstallationStateService(states, steps);
+        var nfs = new ClusterComponentState(cluster, "nfs");
+        nfs.markInstalled("1", 3L);
+        var prometheus = new ClusterComponentState(cluster, "prometheus");
+        prometheus.markInstalled("1", 3L);
+        var traefik = new ClusterComponentState(cluster, "traefik");
+        when(states.findByClusterIdAndComponentKey(1L, "nfs")).thenReturn(Optional.of(nfs));
+        when(states.findByClusterIdAndComponentKey(1L, "prometheus")).thenReturn(Optional.of(prometheus));
+        when(states.findByClusterIdAndComponentKey(1L, "traefik")).thenReturn(Optional.of(traefik));
+        var removeNfs = new JobStep(job, "卸载", 1, "nfs", "uninstall-component-nfs", "component_test", "组件测试", 1, 1);
+        var removePrometheus = new JobStep(job, "卸载", 2, "prometheus", "uninstall-component-prometheus", "component_test", "组件测试", 1, 1);
+        var installPrometheus = new JobStep(job, "安装", 3, "prometheus", "install-prometheus", "component_test", "组件测试", 1, 1);
+        var installTraefik = new JobStep(job, "安装", 4, "traefik", "install-traefik", "component_test", "组件测试", 1, 1);
+        when(steps.findByJobIdOrderByOrder(9L)).thenReturn(List.of(removeNfs, removePrometheus, installPrometheus, installTraefik));
+        service.markAccepted(job, java.util.Set.of("nfs", "prometheus", "traefik"));
+        assertThat(nfs.getStatus()).isEqualTo("uninstalling");
+        assertThat(prometheus.getStatus()).isEqualTo("reinstalling");
+        assertThat(traefik.getStatus()).isEqualTo("installing");
+        removeNfs.markSuccess();
+        removePrometheus.markSuccess();
+        installPrometheus.markRunning();
+        service.recoverInterrupted(job);
+        assertThat(nfs.getStatus()).isEqualTo("not_installed");
+        assertThat(prometheus.getLastErrorCode()).isEqualTo("COMPONENT_REINSTALL_INTERRUPTED");
+        assertThat(traefik.getStatus()).isEqualTo("not_installed");
+        assertThat(traefik.getLastJobId()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"complete", "recoverInterrupted", "markNotStarted"})
+    void unstartedBatchReinstallRemainsFailedUntilTheSavedConfigurationIsDeployed(String entry) {
+        for (String action : List.of("install", "uninstall", "reinstall", "legacy_reinstall")) {
+            Cluster cluster = mock(Cluster.class);
+            when(cluster.getId()).thenReturn(1L);
+            Job job = mock(Job.class);
+            when(job.getId()).thenReturn(9L);
+            when(job.getCluster()).thenReturn(cluster);
+            when(job.getType()).thenReturn("legacy_reinstall".equals(action) ? "component_reinstall" : "component_deploy");
+            var state = new ClusterComponentState(cluster, "nfs");
+            if (!"install".equals(action)) state.markInstalled("previous-version", 3L);
+            var repository = mock(ClusterComponentStateRepository.class);
+            when(repository.findByClusterIdAndComponentKey(1L, "nfs")).thenReturn(Optional.of(state));
+            var stepRepository = mock(JobStepRepository.class);
+            var remove = new JobStep(job, "卸载", 1, "nfs", "uninstall-component-nfs", "removal", "卸载组件", 1, 1);
+            var install = new JobStep(job, "安装", 2, "nfs", "install-nfs", "installation", "安装组件", 2, 1);
+            when(stepRepository.findByJobIdOrderByOrder(9L)).thenReturn("install".equals(action)
+                    ? List.of(install) : "uninstall".equals(action) ? List.of(remove) : List.of(remove, install));
+            var service = new ComponentInstallationStateService(repository, stepRepository);
+            service.markAccepted(job, java.util.Set.of("nfs"));
+            if ("markNotStarted".equals(entry)) {
+                // 队列补偿先将持久化步骤标记失败，但远程操作实际从未启动。
+                remove.markFailed("SUBMISSION_REJECTED");
+                install.markFailed("SUBMISSION_REJECTED");
+            }
+
+            switch (entry) {
+                case "complete" -> service.complete(job, false);
+                case "recoverInterrupted" -> service.recoverInterrupted(job);
+                case "markNotStarted" -> service.markNotStarted(job);
+                default -> throw new IllegalArgumentException(entry);
+            }
+
+            if ("reinstall".equals(action)) {
+                assertThat(state.getStatus()).isEqualTo("failed");
+                assertThat(state.getLastErrorCode()).isEqualTo("COMPONENT_REINSTALL_NOT_STARTED");
+                assertThat(state.getLastJobId()).isEqualTo(9L);
+            } else {
+                assertThat(state.getStatus()).isEqualTo("install".equals(action) ? "not_installed" : "installed");
+                assertThat(state.getLastErrorCode()).isNull();
+                assertThat(state.getLastJobId()).isEqualTo("install".equals(action) ? null : 3L);
+            }
+            assertThat(state.getInstalledVersion()).isEqualTo("install".equals(action) ? null : "previous-version");
+        }
+    }
+
     private Fixture operation(String type) {
         Fixture fixture = fixture(null);
         when(fixture.job().getType()).thenReturn(type);

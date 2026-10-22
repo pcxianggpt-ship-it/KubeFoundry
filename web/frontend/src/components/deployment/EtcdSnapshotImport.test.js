@@ -39,4 +39,19 @@ describe('原集群快照导入', () => {
     expect(restoreCluster).not.toHaveBeenCalled();
     wrapper.unmount();
   });
+  it('首次记录加载失败后可重试，成功时清除旧错误并显示快照revision', async () => {
+    listEtcdImports.mockRejectedValueOnce(new Error('导入记录加载失败')).mockResolvedValue([
+      { id: 'ready', job_id: 103, filename: 'snapshot.db', status: 'ready', revision: 2751, message: '校验通过' },
+    ]);
+    const wrapper = await setup();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="retry-import-records"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('revision 2751');
+    expect(wrapper.text()).toContain('可选择恢复');
+    expect(listEtcdImports).toHaveBeenCalledTimes(2);
+    expect(restoreCluster).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
 });

@@ -147,7 +147,7 @@ public class JobService {
     public int recoverInterruptedJobs() {
         List<Job> componentJobs = new java.util.ArrayList<>();
         for (String type : List.of(ComponentInstallationStateService.JOB_TYPE,
-                "component_uninstall", "component_reinstall")) {
+                "component_uninstall", "component_reinstall", "component_deploy")) {
             componentJobs.addAll(jobs.findByTypeAndStatusIn(type, List.of("pending", "running")));
         }
         for (Job job : componentJobs) {

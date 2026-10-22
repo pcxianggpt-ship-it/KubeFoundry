@@ -1,7 +1,7 @@
 <template>
   <section class="page-view component-management-view">
     <header class="page-header">
-      <div><p class="page-eyebrow">组件管理</p><h1>{{ cluster?.name || '集群组件管理' }}</h1><p>按组件组加装、卸载或重装，并跟踪独立任务进度。</p></div>
+      <div><p class="page-eyebrow">Kubemate 组件管理</p><h1>{{ cluster?.name || 'Kubemate 组件管理' }}</h1><p>调整组件配置，统一核对部署、卸载与重装变更，并跟踪任务进度。</p></div>
       <div class="page-actions">
         <el-button :icon="Refresh" :loading="loading" data-testid="refresh-component-management" @click="load">刷新</el-button>
         <RouterLink class="el-button" :to="overviewRoute">返回集群安装</RouterLink>
@@ -43,7 +43,7 @@ const errorMessage = ref('');
 const savedMessage = ref('');
 const navigationError = ref('');
 let loadSequence = 0;
-const blockingTypes = new Set(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'precheck', 'reset', 'restore', 'etcd_import', 'node_test']);
+const blockingTypes = new Set(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'component_deploy', 'precheck', 'reset', 'restore', 'etcd_import', 'node_test']);
 const activeJob = computed(() => jobs.value.find(job => blockingTypes.has(job.job_type) && ['pending', 'running'].includes(job.status)) || null);
 const overviewRoute = computed(() => ({ name: 'install-overview', params: { clusterId: clusterId.value } }));
 
@@ -75,7 +75,7 @@ async function load() {
   }
 }
 
-function configurationSaved() { savedMessage.value = '组件配置已保存，可以加装已启用的组件组。'; }
+function configurationSaved() { savedMessage.value = '组件配置已保存，可核对变更后部署。'; }
 function jobRoute(job) {
   return { name: ['reset', 'restore', 'etcd_import'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution',
     params: { clusterId: clusterId.value, jobId: String(job.id) } };

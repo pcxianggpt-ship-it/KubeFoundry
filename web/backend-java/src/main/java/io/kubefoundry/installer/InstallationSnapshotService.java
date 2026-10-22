@@ -181,6 +181,8 @@ public class InstallationSnapshotService {
                         clusterId, ComponentInstallationStateService.JOB_TYPE, "success"));
         componentSnapshots.addAll(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
                 clusterId, ComponentInstallationStateService.REINSTALL_JOB_TYPE, "success"));
+        componentSnapshots.addAll(snapshots.findByCluster_IdAndJob_TypeAndJob_StatusOrderByIdDesc(
+                clusterId, ComponentInstallationStateService.DEPLOY_JOB_TYPE, "success"));
         componentSnapshots.sort(java.util.Comparator.comparing(InstallationSnapshot::getId).reversed());
         for (InstallationSnapshot componentSnapshot : componentSnapshots) {
             readPayload(componentSnapshot).mediaChecksums()

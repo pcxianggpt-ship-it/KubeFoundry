@@ -46,7 +46,7 @@ describe('ComponentManagementView', () => {
     wrapper.unmount();
   });
 
-  it.each(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'precheck', 'reset', 'restore', 'node_test'])('%s 活跃任务禁用操作并提供任务入口', async jobType => {
+  it.each(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'component_deploy', 'precheck', 'reset', 'restore', 'node_test'])('%s 活跃任务禁用操作并提供任务入口', async jobType => {
     listJobs.mockResolvedValue({ items: [{ id: 81, cluster_id: 42, job_type: jobType, status: 'running' }] });
     const { wrapper } = await mountView();
     expect(wrapper.findComponent(KubemateComponentsView).props('busy')).toBe(true);

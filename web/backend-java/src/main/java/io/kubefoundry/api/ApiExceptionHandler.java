@@ -24,6 +24,14 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    @ExceptionHandler(io.kubefoundry.installer.ComponentDeploymentConflictException.class)
+    public ResponseEntity<Map<String, String>> componentDeploymentConflict(
+            io.kubefoundry.installer.ComponentDeploymentConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "code", "COMPONENT_DEPLOYMENT_STALE", "message", exception.getMessage()));
+    }
+
+
     @ExceptionHandler(io.kubefoundry.installer.EtcdImportException.class)
     public ResponseEntity<Map<String, String>> snapshotImport(io.kubefoundry.installer.EtcdImportException exception) {
         return ResponseEntity.badRequest().body(Map.of("code", "ETCD_IMPORT_INVALID", "message", exception.getMessage()));

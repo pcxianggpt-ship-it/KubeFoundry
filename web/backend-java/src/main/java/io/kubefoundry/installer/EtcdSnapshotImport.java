@@ -12,6 +12,7 @@ public class EtcdSnapshotImport {
     @Column(nullable = false) private String filename;
     @Column(nullable = false) private String sha256;
     @Column(name = "file_bytes", nullable = false) private long bytes;
+    @Column(name = "snapshot_revision") private Long revision;
     @Column(nullable = false) private String status;
     @Column(name = "backup_id") private String backupId;
     @Column(name = "original_created_at") private String originalCreatedAt;
@@ -31,6 +32,11 @@ public class EtcdSnapshotImport {
     public String getFilename() { return filename; }
     public String getSha256() { return sha256; }
     public long getBytes() { return bytes; }
+    public Long getRevision() { return revision; }
+    void validated(long revision) {
+        if (revision <= 0) throw new EtcdImportException("快照 revision 无效");
+        this.revision = revision;
+    }
     public String getStatus() { return status; }
     public String getBackupId() { return backupId; }
     public String getOriginalCreatedAt() { return originalCreatedAt; }
