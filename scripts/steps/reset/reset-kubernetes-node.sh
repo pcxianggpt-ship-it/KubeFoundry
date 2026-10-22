@@ -305,6 +305,40 @@ restore_replacement_manifest() {
     rm -rf --one-file-system -- "${state_dir}"
 }
 
+cleanup_managed_buildkit() {
+    local manifest="$(managed_state_dir)/manifest.tsv"
+    local key target original unit state
+    local -a units=() created_units=()
+
+    [ -f "${manifest}" ] || return 0
+    while IFS=$'\t' read -r key target original _; do
+        case "${target}" in
+            /etc/systemd/system/buildkit.service|/etc/systemd/system/buildkit.socket)
+                unit="${target##*/}"
+                units+=("${unit}")
+                [ "${original}" != ABSENT ] || created_units+=("${unit}")
+                ;;
+        esac
+    done < "${manifest}"
+    [ "${#units[@]}" -gt 0 ] || return 0
+
+    log_info "停止受管 BuildKit 服务和 socket"
+    systemctl stop "${units[@]}" || fail "无法停止受管 BuildKit，拒绝继续清理节点"
+    for unit in "${units[@]}"; do
+        state="$(systemctl show "${unit}" --property=ActiveState)" \
+            || fail "无法确认 BuildKit 单元已停止: ${unit}"
+        case "${state}" in
+            ActiveState=inactive|ActiveState=failed) ;;
+            *) fail "BuildKit 单元尚未停止，拒绝继续清理节点: ${unit} (${state})" ;;
+        esac
+    done
+    if [ "${#created_units[@]}" -gt 0 ]; then
+        systemctl disable "${created_units[@]}" \
+            || fail "无法清除 KubeFoundry 新建 BuildKit 单元的自启，拒绝继续清理节点"
+    fi
+    return 0
+}
+
 preflight_managed_configuration() {
     local target
     for target in \
@@ -431,6 +465,7 @@ systemctl stop kubefoundry-etcd-backup.service >/dev/null 2>&1 || true
 cleanup_managed_nfs
 kubeadm reset -f || fail "kubeadm reset 执行失败"
 systemctl stop kubelet || true
+cleanup_managed_buildkit
 
 cleanup_registry
 cleanup_runtime_containers

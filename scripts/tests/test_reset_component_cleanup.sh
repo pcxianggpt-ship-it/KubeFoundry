@@ -168,4 +168,6 @@ if (preflight_replacement_manifest); then
     exit 1
 fi
 
+bash "${ROOT}/scripts/tests/test_reset_buildkit.sh"
+
 printf 'reset component cleanup tests passed\n'
