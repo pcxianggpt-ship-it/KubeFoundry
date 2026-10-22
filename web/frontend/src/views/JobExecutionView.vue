@@ -37,6 +37,7 @@
       <WarningFilled /><div><h2>任务恢复失败</h2><p>{{ errorMessage }}</p></div><el-button data-testid="retry-job" :icon="Refresh" @click="loadSnapshot(true)">重新加载</el-button>
     </section>
     <template v-else>
+      <InstalledComponentVersions v-if="job.job_type === 'install' && terminal" :job-id="job.id" />
       <el-alert v-if="resumeError" class="execution-notice" data-testid="resume-error" :title="resumeError" type="error" show-icon :closable="false" />
       <section v-if="job.source_job_id" class="job-lineage execution-notice" :aria-label="`${retryKind}任务来源`">
         <div><strong>此任务由任务 #{{ job.source_job_id }} {{ retryKind }}创建</strong><p>来源任务保持只读，可返回查看原失败现场。</p></div>
@@ -85,6 +86,7 @@ import DeploymentUnitList from '../components/jobs/DeploymentUnitList.vue';
 import NodeExecutionTable from '../components/jobs/NodeExecutionTable.vue';
 import LiveLogViewer from '../components/jobs/LiveLogViewer.vue';
 import StepStatusIcon from '../components/jobs/StepStatusIcon.vue';
+import InstalledComponentVersions from '../components/jobs/InstalledComponentVersions.vue';
 import { groupDeploymentUnits } from '../components/jobs/deploymentUnits';
 import { mergeJobLogs } from '../components/jobs/jobLogs';
 import { canResumeJob, executionStatusTone, isTerminalJob, jobStatusLabel } from '../components/jobs/jobStatus';
@@ -108,7 +110,7 @@ const statusTone = computed(() => executionStatusTone(job.value.status));
 const progressState = computed(() => ['failed', 'interrupted'].includes(job.value.status)
   ? 'exception' : ['success', 'partial_success'].includes(job.value.status) ? 'success' : undefined);
 const componentJob = computed(() => ['component_install', 'component_uninstall', 'component_reinstall'].includes(job.value.job_type));
-const recoveryJob = computed(() => ['reset', 'restore'].includes(job.value.job_type)
+const recoveryJob = computed(() => ['reset', 'restore', 'etcd_import'].includes(job.value.job_type)
   || (!job.value.job_type && route.name === 'recovery-job-execution'));
 const sectionRoute = computed(() => ({ name: recoveryJob.value ? 'cluster-recovery-list' : 'cluster-install-list' }));
 const clusterRoute = computed(() => ({ name: componentJob.value ? 'component-management' : recoveryJob.value ? 'recovery-overview' : 'install-overview', params: { clusterId: String(job.value.cluster_id) } }));
@@ -121,7 +123,7 @@ const retryKind = computed(() => job.value.run_mode === 'rerun' ? '全量重跑'
 const runModeLabel = computed(() => ['resume', 'rerun'].includes(job.value.run_mode)
   ? `${retryKind.value}任务${job.value.source_job_id ? ` · 来源 #${job.value.source_job_id}` : ''}`
   : '正常执行');
-const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', reset: '重置', restore: '恢复', precheck: '预检查', node_test: '节点测试' }[job.value.job_type] || '集群'));
+const jobTypeLabel = computed(() => ({ install: '安装', component_install: '组件加装', component_uninstall: '组件卸载', component_reinstall: '组件重装', reset: '重置', restore: '恢复', etcd_import: '快照导入', precheck: '预检查', node_test: '节点测试' }[job.value.job_type] || '集群'));
 const currentStatusLabel = computed(() => job.value.status === 'running' ? `正在${jobTypeLabel.value}` : `${jobTypeLabel.value}${jobStatusLabel(job.value.status)}`);
 const selectedStage = computed(() => stages.value.find((stage) => stage.id === selectedStageId.value));
 const visibleNodes = computed(() => selectedStage.value?.nodes || stages.value.flatMap((stage) => stage.nodes || []));
@@ -160,8 +162,8 @@ async function loadSnapshot(reconnect) {
       : await getJob(route.params.jobId);
     if (sequence !== loadSequence || requestedJobId !== String(route.params.jobId)) return;
     const loadedJob = jobPayload?.data || jobPayload;
-    if (!route.params.clusterId || (['reset', 'restore'].includes(loadedJob.job_type) && route.name !== 'recovery-job-execution')) {
-      await router.replace({ name: ['reset', 'restore'].includes(loadedJob.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: {
+    if (!route.params.clusterId || (['reset', 'restore', 'etcd_import'].includes(loadedJob.job_type) && route.name !== 'recovery-job-execution')) {
+      await router.replace({ name: ['reset', 'restore', 'etcd_import'].includes(loadedJob.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: {
         clusterId: String(loadedJob.cluster_id), jobId: requestedJobId
       } });
     }

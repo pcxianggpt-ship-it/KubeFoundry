@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.kubefoundry.installer.ClusterSettingsService;
 import io.kubefoundry.installer.ComponentInstallService;
 import io.kubefoundry.installer.InstallService;
+import io.kubefoundry.installer.InstallConfirmationService;
 import io.kubefoundry.installer.InstallStep;
 import io.kubefoundry.installer.InstallStepMetadata;
 import io.kubefoundry.installer.PrecheckService;
@@ -27,16 +28,18 @@ public class InstallerController {
     private final InstallService installs;
     private final ClusterSettingsService settings;
     private final ComponentInstallService componentInstalls;
+    private final InstallConfirmationService confirmations;
 
     public InstallerController(
             PrecheckService prechecks,
             InstallService installs,
             ClusterSettingsService settings,
-            ComponentInstallService componentInstalls) {
+            ComponentInstallService componentInstalls, InstallConfirmationService confirmations) {
         this.prechecks = prechecks;
         this.installs = installs;
         this.settings = settings;
         this.componentInstalls = componentInstalls;
+        this.confirmations = confirmations;
     }
 
     @GetMapping("/settings")
@@ -84,7 +87,12 @@ public class InstallerController {
             throw new IllegalArgumentException("安装步骤由服务端计划决定，不能由客户端选择");
         }
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new JobAccepted(installs.start(clusterId), "pending"));
+                .body(new JobAccepted(confirmations.start(clusterId, request == null ? null : request.confirmationId()), "pending"));
+    }
+
+    @GetMapping("/clusters/{clusterId}/install-preview")
+    public InstallConfirmationService.Preview preview(@PathVariable long clusterId) {
+        return confirmations.preview(clusterId);
     }
 
     @PostMapping("/clusters/{clusterId}/components/install")
@@ -96,7 +104,7 @@ public class InstallerController {
     public record Items<T>(List<T> items) {
     }
 
-    public record InstallRequest(List<String> steps) {
+    public record InstallRequest(List<String> steps, @JsonProperty("confirmation_id") String confirmationId) {
     }
 
     public record JobAccepted(@JsonProperty("job_id") long jobId, String status) {

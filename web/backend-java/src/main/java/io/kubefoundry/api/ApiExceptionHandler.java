@@ -24,6 +24,23 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    @ExceptionHandler(io.kubefoundry.installer.EtcdImportException.class)
+    public ResponseEntity<Map<String, String>> snapshotImport(io.kubefoundry.installer.EtcdImportException exception) {
+        return ResponseEntity.badRequest().body(Map.of("code", "ETCD_IMPORT_INVALID", "message", exception.getMessage()));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, String>> snapshotTooLarge() {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of(
+                "code", "ETCD_IMPORT_TOO_LARGE", "message", "快照超过管理端允许的上传大小"));
+    }
+
+    @ExceptionHandler(io.kubefoundry.installer.InstallConfirmationException.class)
+    public ResponseEntity<Map<String, String>> installConfirmation(io.kubefoundry.installer.InstallConfirmationException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "code", "INSTALL_CONFIRMATION_STALE", "message", exception.getMessage()));
+    }
+
     @ExceptionHandler(MinioWorkerCountException.class)
     public ResponseEntity<Map<String, Object>> minioWorkerCount(MinioWorkerCountException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(

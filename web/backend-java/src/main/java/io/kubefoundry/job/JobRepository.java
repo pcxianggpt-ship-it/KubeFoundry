@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 public interface JobRepository extends JpaRepository<Job, Long> {
     List<Job> findAllByOrderByIdDesc();
     List<Job> findByClusterIdOrderByIdDesc(long clusterId);
+    Optional<Job> findFirstByClusterIdAndTypeOrderByIdDesc(long clusterId, String type);
     Optional<Job> findFirstByClusterIdAndTypeAndStatusInOrderByIdDesc(
             long clusterId, String type, List<String> statuses);
     Optional<Job> findFirstByClusterIdAndTypeInAndStatusInOrderByIdDesc(

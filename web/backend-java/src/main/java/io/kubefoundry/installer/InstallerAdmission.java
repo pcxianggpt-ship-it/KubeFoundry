@@ -13,7 +13,7 @@ public class InstallerAdmission {
 
     private static final List<String> INSTALLER_TYPES = List.of(
             "install", ComponentInstallationStateService.JOB_TYPE, "component_uninstall", "component_reinstall",
-            "precheck", "reset", "restore", "node_test");
+            "precheck", "reset", "restore", "etcd_import", "node_test");
     private static final List<String> ACTIVE_STATUSES = List.of("pending", "running");
 
     private final ClusterRepository clusters;
@@ -28,17 +28,24 @@ public class InstallerAdmission {
     }
 
     public long submit(long clusterId, LongSupplier submitter) {
-        return submit(clusterId, submitter, false);
+        return submit(clusterId, submitter, false, () -> 0L);
+    }
+
+    /** 在相同集群锁内先识别已经受理的请求，再检查活动任务，保证重试返回原任务。 */
+    public long submitIdempotent(long clusterId, LongSupplier existing, LongSupplier submitter) {
+        return submit(clusterId, submitter, false, existing);
     }
 
     public long submitNodeTest(long clusterId, LongSupplier submitter) {
-        return submit(clusterId, submitter, true);
+        return submit(clusterId, submitter, true, () -> 0L);
     }
 
-    private long submit(long clusterId, LongSupplier submitter, boolean nodeTest) {
+    private long submit(long clusterId, LongSupplier submitter, boolean nodeTest, LongSupplier existing) {
         Long jobId = transactions.execute(status -> {
             clusters.findByIdForUpdate(clusterId)
-                    .orElseThrow(() -> new IllegalArgumentException("集群不存在: " + clusterId));
+                    .orElseThrow(() -> io.kubefoundry.cluster.ClusterService.ResourceNotFoundException.cluster(clusterId));
+            long accepted = existing.getAsLong();
+            if (accepted > 0) return accepted;
             jobs.findFirstByClusterIdAndTypeInAndStatusInOrderByIdDesc(
                     clusterId, INSTALLER_TYPES, ACTIVE_STATUSES)
                     .ifPresent(job -> {

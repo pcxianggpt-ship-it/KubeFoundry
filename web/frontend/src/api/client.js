@@ -8,7 +8,7 @@ async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
-      ...(options.body ? JSON_HEADERS : {}),
+      ...(options.body && !(options.body instanceof FormData) ? JSON_HEADERS : {}),
       ...(options.headers || {})
     }
   });
@@ -143,10 +143,14 @@ export function startNodeTest(clusterId) {
   });
 }
 
-export function startInstall(clusterId) {
+export function getInstallPreview(clusterId) {
+  return request(`/api/clusters/${clusterId}/install-preview`);
+}
+
+export function startInstall(clusterId, confirmationId) {
   return request(`/api/clusters/${clusterId}/install`, {
     method: 'POST',
-    body: JSON.stringify({})
+    body: JSON.stringify({ confirmation_id: confirmationId })
   });
 }
 
@@ -156,6 +160,39 @@ export function startComponentInstall(clusterId) {
 
 export function listEtcdBackups(clusterId) {
   return request(`/api/clusters/${clusterId}/etcd-backups`);
+}
+
+export function listEtcdImports(clusterId) {
+  return request(`/api/clusters/${clusterId}/etcd-imports`);
+}
+
+export function importEtcdSnapshot(clusterId, file, { onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const upload = new XMLHttpRequest();
+    const body = new FormData();
+    body.append('file', file);
+    upload.open('POST', `/api/clusters/${clusterId}/etcd-imports`);
+    upload.timeout = 30 * 60 * 1000;
+    const abort = () => upload.abort();
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    upload.upload.onprogress = event => { if (event.lengthComputable) onProgress?.(Math.round(event.loaded / event.total * 100)); };
+    upload.onload = () => {
+      cleanup();
+      let payload;
+      try { payload = JSON.parse(upload.responseText); } catch (failure) { payload = {}; }
+      if (upload.status >= 200 && upload.status < 300) resolve(payload);
+      else {
+        const error = new Error(safeErrorMessage({ message: payload.message || '快照上传失败，请稍后重试' }));
+        error.status = upload.status; reject(error);
+      }
+    };
+    upload.onerror = () => { cleanup(); reject(new Error('快照上传连接中断，请检查导入记录后重试')); };
+    upload.ontimeout = () => { cleanup(); reject(new Error('快照上传超时，请检查导入记录后重试')); };
+    upload.onabort = () => { cleanup(); reject(new DOMException('上传已取消', 'AbortError')); };
+    if (signal?.aborted) { reject(new DOMException('上传已取消', 'AbortError')); return; }
+    signal?.addEventListener('abort', abort, { once: true });
+    upload.send(body);
+  });
 }
 
 export function restoreCluster(clusterId, data) {
@@ -173,6 +210,10 @@ export function getInstallPlan(clusterId) {
 
 export function getJob(jobId) {
   return request(`/api/jobs/${jobId}`);
+}
+
+export function getJobComponentVersions(jobId) {
+  return request(`/api/jobs/${jobId}/component-versions`);
 }
 
 export function getClusterJob(clusterId, jobId) {

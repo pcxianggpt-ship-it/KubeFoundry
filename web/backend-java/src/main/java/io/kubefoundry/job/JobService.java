@@ -30,6 +30,18 @@ public class JobService {
     private final EventService events;
     private final JobSubmissionFailureHandler submissionFailures;
     private final ComponentInstallationStateService componentStates;
+    private io.kubefoundry.installer.JobComponentVersionService componentVersions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void componentVersions(io.kubefoundry.installer.JobComponentVersionService versions) { componentVersions = versions; }
+
+    private void recordComponentVersions(Job job) {
+        if (componentVersions == null || !"install".equals(job.getType())) return;
+        try { componentVersions.collect(job); }
+        catch (RuntimeException exception) {
+            events.publish(job.getId(), "versions.status", Map.of("status", "unverified", "message", "组件版本报告采集未完成"));
+        }
+    }
 
     public JobService(
             ClusterRepository clusters,
@@ -162,7 +174,8 @@ public class JobService {
                 clusters.save(cluster);
             });
         }
-        List<Job> restoreJobs = jobs.findByTypeAndStatusIn("restore", List.of("pending", "running"));
+        List<Job> restoreJobs = new java.util.ArrayList<>(jobs.findByTypeAndStatusIn("restore", List.of("pending", "running")));
+        restoreJobs.addAll(jobs.findByTypeAndStatusIn("etcd_import", List.of("pending", "running")));
         for (Job job : restoreJobs) {
             job.markInterrupted();
             jobs.save(job);
@@ -296,6 +309,7 @@ public class JobService {
             Set<String> componentGroupKeys = definition.componentGroupKeys();
             boolean allComponentGroupsFailed = componentAwareJob && !componentGroupKeys.isEmpty()
                     && failedComponentGroups.containsAll(componentGroupKeys);
+            recordComponentVersions(job);
             if (failedComponentGroups.isEmpty()) job.markSuccess();
             else if (allComponentGroupsFailed) job.markFailed();
             else job.markPartialSuccess();
@@ -309,6 +323,7 @@ public class JobService {
         } catch (RuntimeException exception) {
             failRunningStepsAndNodes(jobId, stableMessage(exception));
             skipPendingSteps(jobId, "JOB_ABORTED");
+            recordComponentVersions(job);
             job.markFailed();
             jobs.saveAndFlush(job);
             componentStates.complete(job, false);
@@ -324,6 +339,7 @@ public class JobService {
         events.publish(jobId, "step.status", Map.of(
                 "step_id", step.getId(), "status", "failed"));
         skipPendingSteps(jobId, "JOB_ABORTED");
+        recordComponentVersions(job);
         job.markFailed();
         jobs.saveAndFlush(job);
         componentStates.complete(job, false);

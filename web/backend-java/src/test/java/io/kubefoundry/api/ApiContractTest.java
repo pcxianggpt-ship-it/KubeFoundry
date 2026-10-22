@@ -162,7 +162,7 @@ class ApiContractTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/clusters/{id}/install", cluster.getId())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict());
         mvc.perform(post("/api/clusters/{id}/components/install", cluster.getId()))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.job_id").value(55));

@@ -59,7 +59,7 @@ public class EtcdRestoreTools {
         }
     }
 
-    private static String directoryGuard(String directory, boolean create) {
+    static String directoryGuard(String directory, boolean create) {
         return "set -e; umask 077; test \"$(/usr/bin/id -u)\" = 0; path="
                 + RuntimeEnvRenderer.shellQuote(directory) + "; current=; "
                 + "IFS=/ read -r -a parts <<< \"$path\"; for part in \"${parts[@]}\"; do "

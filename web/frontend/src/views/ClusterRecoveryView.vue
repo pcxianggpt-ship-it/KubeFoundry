@@ -38,7 +38,7 @@
         </div>
       </section>
 
-      <EtcdRestorePanel :key="cluster.id" :cluster="cluster" :busy="Boolean(activeJob)" />
+      <EtcdRestorePanel :key="cluster.id" :cluster="cluster" :busy="Boolean(activeJob)" @import-busy="importing = $event" />
 
       <section class="install-history" aria-labelledby="recovery-nodes-title">
         <div class="panel-heading"><h2 id="recovery-nodes-title">目标节点</h2><span>{{ nodes.length }} 台</span></div>
@@ -56,7 +56,7 @@
         <div v-if="maintenanceJobs.length" class="cluster-table-wrap">
           <table class="cluster-table">
             <thead><tr><th scope="col">任务</th><th scope="col">类型</th><th scope="col">状态</th><th scope="col">创建时间</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
-            <tbody><tr v-for="item in maintenanceJobs" :key="item.id"><td>#{{ item.id }}</td><td>{{ item.job_type === 'restore' ? '恢复' : '重置' }}</td><td>{{ jobStatusLabel(item.status) }}</td><td>{{ formatTime(item.created_at) }}</td><td><RouterLink class="cluster-row__action" :to="jobRoute(item)">查看进度</RouterLink></td></tr></tbody>
+            <tbody><tr v-for="item in maintenanceJobs" :key="item.id"><td>#{{ item.id }}</td><td>{{ { restore: '恢复', reset: '重置', etcd_import: '快照导入' }[item.job_type] }}</td><td>{{ jobStatusLabel(item.status) }}</td><td>{{ formatTime(item.created_at) }}</td><td><RouterLink class="cluster-row__action" :to="jobRoute(item)">查看进度</RouterLink></td></tr></tbody>
           </table>
         </div>
         <p v-else class="empty-copy">暂无维护任务记录</p>
@@ -82,19 +82,20 @@ const cluster = ref(null);
 const jobs = ref([]);
 const nodes = ref([]);
 const loading = ref(true);
+const importing = ref(false);
 const errorMessage = ref('');
 let loadSequence = 0;
-const maintenanceJobs = computed(() => jobs.value.filter((job) => ['reset', 'restore'].includes(job.job_type)).slice().sort((a, b) => Number(b.id) - Number(a.id)));
+const maintenanceJobs = computed(() => jobs.value.filter((job) => ['reset', 'restore', 'etcd_import'].includes(job.job_type)).slice().sort((a, b) => Number(b.id) - Number(a.id)));
 const latestReset = computed(() => maintenanceJobs.value.find(job => job.job_type === 'reset'));
-const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'node_test'].includes(job.job_type)
+const activeJob = computed(() => jobs.value.find((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'etcd_import', 'node_test'].includes(job.job_type)
   && ['pending', 'running'].includes(job.status)));
-const resetAvailable = computed(() => Boolean(cluster.value?.configuration_locked) && nodes.value.length > 0 && !activeJob.value);
+const resetAvailable = computed(() => Boolean(cluster.value?.configuration_locked) && nodes.value.length > 0 && !activeJob.value && !importing.value);
 
 onMounted(load);
 watch(clusterId, load);
 function items(payload) { return Array.isArray(payload) ? payload : payload?.items || []; }
 function jobRoute(job) {
-  return { name: ['reset', 'restore'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: { clusterId: clusterId.value, jobId: String(job.id) } };
+  return { name: ['reset', 'restore', 'etcd_import'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution', params: { clusterId: clusterId.value, jobId: String(job.id) } };
 }
 function goToReset() { if (resetAvailable.value) router.push({ name: 'reset-confirm', params: { clusterId: clusterId.value } }); }
 function formatTime(value) {

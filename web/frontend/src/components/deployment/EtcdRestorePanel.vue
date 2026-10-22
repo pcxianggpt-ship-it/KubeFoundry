@@ -4,6 +4,7 @@
       <div><h2 id="etcd-backups-title">从 etcd 备份恢复</h2><p>恢复到备份时间点，保持 Kubernetes {{ cluster.k8s_version || '' }} 和原有节点不变。</p></div>
       <el-button :icon="Refresh" :loading="loading" :disabled="submitting" @click="load">读取备份</el-button>
     </div>
+    <EtcdSnapshotImport :cluster-id="cluster.id" :busy="busy || submitting" @imported="load" @processing="importing = $event" />
     <el-skeleton v-if="loading" :rows="3" animated aria-label="正在读取 etcd 备份" />
     <p v-else-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
     <template v-else>
@@ -14,10 +15,10 @@
         <table class="cluster-table">
           <thead><tr><th scope="col">备份时间</th><th scope="col">来源节点</th><th scope="col">修订号</th><th scope="col">完整性</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
           <tbody><tr v-for="backup in backups" :key="`${backup.node_id}:${backup.backup_id}`">
-            <td>{{ formatTime(backup.created_at) }}<small>{{ backup.backup_id }}</small></td>
+            <td>{{ formatTime(backup.created_at) }}<small v-if="backup.source === 'imported'">导入：{{ formatTime(backup.imported_at) }} · {{ backup.original_filename }}</small><small>{{ backup.backup_id }}</small></td>
             <td>{{ backup.hostname }}</td><td>{{ backup.revision || '-' }}</td>
             <td>{{ backup.integrity === 'verified' ? '校验通过' : '校验失败' }}<small v-if="backup.message">{{ backup.message }}</small></td>
-            <td><el-button type="primary" plain :disabled="!canRestore(backup)" @click="selectBackup(backup)">选择恢复</el-button></td>
+            <td><el-button data-testid="select-backup-restore" type="primary" plain :disabled="!canRestore(backup)" @click="selectBackup(backup)">选择恢复</el-button></td>
           </tr></tbody>
         </table>
       </div>
@@ -49,8 +50,12 @@ import { useRouter } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
 import { listEtcdBackups, restoreCluster } from '../../api/client';
 import { safeErrorMessage } from '../../utils/redaction';
+import EtcdSnapshotImport from './EtcdSnapshotImport.vue';
 
 const props = defineProps({ cluster: { type: Object, required: true }, busy: Boolean });
+const emit = defineEmits(['import-busy']);
+const importing = ref(false);
+watch(importing, value => { emit('import-busy', value); if (value) confirmationOpen.value = false; });
 const router = useRouter();
 const loading = ref(true);
 const backups = ref([]);
@@ -71,14 +76,14 @@ const confirmed = computed(() => selected.value && canRestore(selected.value)
 onMounted(load);
 watch(() => props.cluster.id, () => { confirmationOpen.value = false; clearConfirmation(); load(); });
 watch(() => props.busy, value => { if (value && !submitting.value) confirmationOpen.value = false; });
-function canRestore(backup) { return supported.value && !props.busy && !loading.value
-  && props.cluster.configuration_locked && backup.integrity === 'verified' && /^[a-f0-9]{64}$/.test(backup.sha256 || ''); }
+function canRestore(backup) { return supported.value && !props.busy && !importing.value && !loading.value
+  && props.cluster.configuration_locked && backup.source_validated !== false && backup.integrity === 'verified' && /^[a-f0-9]{64}$/.test(backup.sha256 || ''); }
 function clearConfirmation() { selected.value = null; acknowledged.value = false; phrase.value = ''; submitError.value = ''; }
 function selectBackup(backup) {
   if (!canRestore(backup)) return;
   clearConfirmation(); selected.value = { ...backup }; confirmationOpen.value = true;
 }
-function formatTime(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? value || '-' : date.toLocaleString('zh-CN', { hour12: false }); }
+function formatTime(value) { if (!value) return '原备份时间未知'; const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false }); }
 async function load() {
   const requestSequence = ++sequence;
   const clusterId = String(props.cluster.id);

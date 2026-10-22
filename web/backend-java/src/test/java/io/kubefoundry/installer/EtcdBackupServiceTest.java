@@ -7,6 +7,38 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class EtcdBackupServiceTest {
+    @Test void publishedImportWithoutACurrentSuccessfulSourceRemainsVisibleButCannotBeSelectedForRestore() throws Exception {
+        var cluster = mock(io.kubefoundry.cluster.Cluster.class);
+        when(cluster.getId()).thenReturn(1L);
+        var node = mock(Node.class);
+        when(node.getId()).thenReturn(10L);
+        when(node.getHostname()).thenReturn("cp-a");
+        String id = "kubefoundry-etcd-20261021T010203Z.db", digest = "a".repeat(64);
+        var sessions = mock(RemoteSessionProvider.class);
+        when(sessions.withSession(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new io.kubefoundry.ssh.SshCommandResult(0, "__KF_BACKUP__" + id + "|4096|42|" + digest + "|verified\n", ""));
+        var service = new EtcdBackupService(null, null, sessions, null, null, null);
+        var imports = mock(EtcdSnapshotImportRepository.class);
+        var installations = mock(InstallationSnapshotService.class);
+        service.imports(imports);
+        service.installations(installations);
+        var upload = new EtcdImportStorage.Upload(java.util.UUID.randomUUID().toString(), java.nio.file.Path.of("unused"), digest, 4096, "original.db");
+        var record = new EtcdSnapshotImport(upload, 1L, 99L, 70L);
+        record.registering(id);
+        record.state("failed", "登记结果未确认");
+        when(imports.findByClusterIdOrderByCreatedAtDesc(1L)).thenReturn(java.util.List.of(record));
+        when(installations.latestInstallContext(1L)).thenReturn(new InstallationSnapshotService.LatestInstallContext(null, 70L, "success"));
+        var failed = service.forNode(cluster, node).get(0);
+        assertThat(failed.integrity()).isEqualTo("verified");
+        assertThat(failed.source()).isEqualTo("imported");
+        assertThat(failed.createdAt()).isNull();
+        assertThat(failed.sourceValidated()).isFalse();
+        record.ready(id, null);
+        assertThat(service.forNode(cluster, node).get(0).sourceValidated()).isTrue();
+        when(installations.latestInstallContext(1L)).thenReturn(new InstallationSnapshotService.LatestInstallContext(null, 71L, "success"));
+        assertThat(service.forNode(cluster, node).get(0).sourceValidated()).isFalse();
+    }
+
     @Test
     void acceptsOnlyTheManagedProtocolAndStrictUtcTimestamp() {
         Node node = mock(Node.class);

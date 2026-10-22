@@ -98,6 +98,15 @@ public class ComponentMediaService {
         return Map.copyOf(checksums);
     }
 
+    /** 已由运行配置指定的基础介质也参与安装确认，不能仅核对组件目录。 */
+    String configuredChecksum(Path source) {
+        if (Files.isSymbolicLink(source) || (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS))) {
+            throw new IllegalArgumentException("安装确认所需基础介质不存在或不是普通文件/目录");
+        }
+        return sha256(source);
+    }
+
     /** Binds immutable source-snapshot checksums without reading large media before preverification. */
     public InstallPlan applySnapshotChecksums(
             InstallPlan plan, InstallationSnapshotPayload snapshot) {

@@ -59,6 +59,10 @@ public class PrecheckService {
     private final InstallerAdmission admission;
     private final ClusterSettingsService settings;
     private final InstallationReadinessValidator readiness;
+    private InstallPreviewService previews;
+
+    @Autowired
+    void installPreviewService(InstallPreviewService previews) { this.previews = previews; }
 
     @Autowired
     public PrecheckService(
@@ -102,6 +106,13 @@ public class PrecheckService {
                 .orElseThrow(() -> ResourceNotFoundException.cluster(clusterId));
         List<Node> configuredNodes = InstallationNodes.normalize(
                 nodes.findByClusterIdOrderById(clusterId));
+        InstallPreviewService.Context captured = null;
+        try {
+            captured = previews == null ? null : previews.context(clusterId);
+        } catch (IllegalArgumentException exception) {
+            // 基础介质缺失仍由节点预检查记录具体失败项，不签发可用于安装的确认上下文。
+        }
+        InstallPreviewService.Context context = captured;
         if (readiness != null) {
             readiness.validate(cluster, configuredNodes);
         } else {
@@ -116,8 +127,11 @@ public class PrecheckService {
                 .toList();
         JobService.StepDefinition step = new JobService.StepDefinition(
                 "节点环境预检查", 1, 5, false, operations);
-        return admission.submit(clusterId, () -> jobService.submit(new JobService.JobDefinition(
-                clusterId, "precheck", List.of(step))));
+        return admission.submit(clusterId, () -> {
+            long jobId = jobService.submit(new JobService.JobDefinition(clusterId, "precheck", List.of(step)));
+            if (context != null) previews.recordPrecheck(jobId, context.fingerprint());
+            return jobId;
+        });
     }
 
     private JobService.NodeOutcome runPrecheck(long jobId, Cluster cluster, Node node) {

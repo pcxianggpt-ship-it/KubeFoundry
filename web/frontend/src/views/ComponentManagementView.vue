@@ -43,7 +43,7 @@ const errorMessage = ref('');
 const savedMessage = ref('');
 const navigationError = ref('');
 let loadSequence = 0;
-const blockingTypes = new Set(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'precheck', 'reset', 'restore', 'node_test']);
+const blockingTypes = new Set(['install', 'component_install', 'component_uninstall', 'component_reinstall', 'precheck', 'reset', 'restore', 'etcd_import', 'node_test']);
 const activeJob = computed(() => jobs.value.find(job => blockingTypes.has(job.job_type) && ['pending', 'running'].includes(job.status)) || null);
 const overviewRoute = computed(() => ({ name: 'install-overview', params: { clusterId: clusterId.value } }));
 
@@ -77,7 +77,7 @@ async function load() {
 
 function configurationSaved() { savedMessage.value = '组件配置已保存，可以加装已启用的组件组。'; }
 function jobRoute(job) {
-  return { name: ['reset', 'restore'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution',
+  return { name: ['reset', 'restore', 'etcd_import'].includes(job.job_type) ? 'recovery-job-execution' : 'cluster-job-execution',
     params: { clusterId: clusterId.value, jobId: String(job.id) } };
 }
 async function openCreatedJob(accepted) {

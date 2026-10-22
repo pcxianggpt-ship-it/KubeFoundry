@@ -4,8 +4,8 @@ import { createMemoryHistory } from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import EtcdRestorePanel from './EtcdRestorePanel.vue';
 import { createAppRouter } from '../../router';
-import { listEtcdBackups, restoreCluster } from '../../api/client';
-vi.mock('../../api/client', () => ({ listEtcdBackups: vi.fn(), restoreCluster: vi.fn() }));
+import { listEtcdBackups, restoreCluster, listEtcdImports } from '../../api/client';
+vi.mock('../../api/client', () => ({ listEtcdBackups: vi.fn(), restoreCluster: vi.fn(), listEtcdImports: vi.fn(), importEtcdSnapshot: vi.fn() }));
 const backup = { node_id: 1, hostname: 'cp-1', backup_id: 'kubefoundry-etcd-20261016T010000Z.db',
   created_at: '2026-10-16T01:00:00Z', revision: 42, integrity: 'verified', sha256: 'a'.repeat(64) };
 async function createPanel(props = {}) {
@@ -20,13 +20,14 @@ async function createPanel(props = {}) {
 describe('etcd 恢复确认', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listEtcdImports.mockResolvedValue([]);
     listEtcdBackups.mockResolvedValue({ items: [backup], restore_supported: true });
   });
   it('只有核对备份并完成两项确认才创建恢复任务', async () => {
     restoreCluster.mockResolvedValue({ job_id: 91 });
     const { wrapper, router } = await createPanel();
     expect(wrapper.text()).toContain('保持 Kubernetes 1.30.14');
-    await wrapper.get('button.el-button--primary').trigger('click');
+    await wrapper.get('[data-testid="select-backup-restore"]').trigger('click');
     await flushPromises();
     expect(wrapper.get('button.el-button--danger').attributes('disabled')).toBeDefined();
     await wrapper.get('.el-checkbox input').setValue(true);
@@ -38,11 +39,11 @@ describe('etcd 恢复确认', () => {
     expect(router.currentRoute.value.fullPath).toBe('/cluster-recovery/42/jobs/91');
     wrapper.unmount();
   });
-  it.each(['busy', 'invalid', 'unsupported'])('%s 时不能选择恢复', async state => {
-    listEtcdBackups.mockResolvedValue({ items: [{ ...backup, integrity: state === 'invalid' ? 'invalid' : 'verified' }],
+  it.each(['busy', 'invalid', 'unsupported', 'source-unverified'])('%s 时不能选择恢复', async state => {
+    listEtcdBackups.mockResolvedValue({ items: [{ ...backup, integrity: state === 'invalid' ? 'invalid' : 'verified', source_validated: state !== 'source-unverified' }],
       restore_supported: state !== 'unsupported', restriction: state === 'unsupported' ? '只支持单控制面' : '' });
     const { wrapper } = await createPanel({ busy: state === 'busy' });
-    expect(wrapper.get('button.el-button--primary').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="select-backup-restore"]').attributes('disabled')).toBeDefined();
     expect(restoreCluster).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -50,7 +51,7 @@ describe('etcd 恢复确认', () => {
     let reject;
     restoreCluster.mockReturnValueOnce(new Promise((resolve, rejectPromise) => { reject = rejectPromise; }));
     const { wrapper } = await createPanel();
-    await wrapper.get('button.el-button--primary').trigger('click');
+    await wrapper.get('[data-testid="select-backup-restore"]').trigger('click');
     await flushPromises();
     await wrapper.get('.el-checkbox input').setValue(true);
     await wrapper.get('input[placeholder="RESTORE 测试集群"]').setValue('RESTORE 测试集群');

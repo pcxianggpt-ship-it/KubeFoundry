@@ -13,9 +13,11 @@ import {
   getClusterSettings,
   getClusterJob,
   getJob,
+  getJobComponentVersions,
   getJobLogs,
   getJobSteps,
   getInstallPlan,
+  getInstallPreview,
   getPrecheckResults,
   listJobs,
   listNodes,
@@ -31,9 +33,11 @@ vi.mock('../api/client', () => ({
   getClusterSettings: vi.fn(),
   getClusterJob: vi.fn(),
   getJob: vi.fn(),
+  getJobComponentVersions: vi.fn(),
   getJobLogs: vi.fn(),
   getJobSteps: vi.fn(),
   getInstallPlan: vi.fn(),
+  getInstallPreview: vi.fn(),
   getPrecheckResults: vi.fn(),
   listJobs: vi.fn(),
   listNodes: vi.fn(),
@@ -63,6 +67,7 @@ async function mountAt(component, path, props = {}) {
   await router.push(path);
   await router.isReady();
   const wrapper = mount(component, {
+    attachTo: document.body,
     props,
     global: { plugins: [ElementPlus, router] }
   });
@@ -81,6 +86,12 @@ describe('安装流程', () => {
     ] });
     getClusterJob.mockImplementation((_clusterId, jobId) => getJob(jobId));
     getInstallPlan.mockResolvedValue({ items: [] });
+    getJobComponentVersions.mockResolvedValue({ available: false, items: [], message: '该历史任务未采集组件版本' });
+    getInstallPreview.mockResolvedValue({ confirmation_id: '0a58d402-2c2c-4dfb-9eb8-0f62d0242401', versions: [
+      { key: 'kubernetes', name: 'Kubernetes', version: '1.30.14', kind: 'binary', source: '安装配置' },
+      { key: 'containerd', name: 'containerd', version: '1.7.18', kind: 'binary', source: '离线介质' },
+      { key: 'kubemate', name: 'kubemate', version: '1.30.2.7', kind: 'image', reference: 'registry:5000/amarsoft/kubemate:1.30.2.7' }
+    ] });
   });
 
   it('预检查全部成功后进入安装确认，但不自动开始安装', async () => {
@@ -225,8 +236,31 @@ describe('安装流程', () => {
     await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
     await wrapper.get('[data-testid="start-install"]').trigger('click');
     await flushPromises();
-    expect(startInstall).toHaveBeenCalledWith('42');
+    expect(startInstall).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('本次确认版本');
+    expect(document.body.textContent).toContain('1.7.18');
+    expect(document.body.textContent).toContain('1.30.2.7');
+    document.querySelector('[data-testid="cancel-install-confirmation"]').click();
+    await flushPromises();
+    expect(startInstall).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="start-install"]').trigger('click');
+    await flushPromises();
+    document.querySelector('[data-testid="submit-install-confirmation"]').click();
+    await flushPromises();
+    expect(startInstall).toHaveBeenCalledWith('42', '0a58d402-2c2c-4dfb-9eb8-0f62d0242401');
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/jobs/99');
+  });
+
+  it('组件版本加载失败时显示错误，不允许开始安装', async () => {
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群', k8s_version: '1.30.14' });
+    listNodes.mockResolvedValue({ items: [{ id: 1, hostname: 'cp-1', ip: '10.0.0.1', roles: ['control_plane'] }] });
+    getClusterSettings.mockResolvedValue({ paths: {} });
+    listJobs.mockResolvedValue({ items: [{ id: 80, job_type: 'precheck', status: 'success' }] });
+    getInstallPreview.mockRejectedValue(new Error('介质版本无法确认'));
+    const { wrapper } = await mountAt(InstallConfirmView, '/cluster-install/42/confirm');
+    expect(wrapper.text()).toContain('介质版本无法确认');
+    expect(wrapper.find('[data-testid="start-install"]').exists()).toBe(false);
+    expect(startInstall).not.toHaveBeenCalled();
   });
 
   it('节点 IP 为空或非法时明确报错并禁止开始安装', async () => {

@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ClusterRecoveryView from './ClusterRecoveryView.vue';
 import EtcdRestorePanel from '../components/deployment/EtcdRestorePanel.vue';
 import { createAppRouter } from '../router';
-import { getCluster, listJobs, listNodes, listEtcdBackups } from '../api/client';
+import { getCluster, listJobs, listNodes, listEtcdBackups, listEtcdImports } from '../api/client';
 
-vi.mock('../api/client', () => ({ getCluster: vi.fn(), listJobs: vi.fn(), listNodes: vi.fn(), listEtcdBackups: vi.fn(), restoreCluster: vi.fn() }));
+vi.mock('../api/client', () => ({ getCluster: vi.fn(), listJobs: vi.fn(), listNodes: vi.fn(), listEtcdBackups: vi.fn(), restoreCluster: vi.fn(), listEtcdImports: vi.fn(), importEtcdSnapshot: vi.fn() }));
 enableAutoUnmount(afterEach);
 
 async function mountView() {
@@ -21,6 +21,7 @@ async function mountView() {
 describe('集群恢复及重置', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listEtcdImports.mockResolvedValue([]);
     listEtcdBackups.mockResolvedValue({ items: [], restore_supported: true });
     getCluster.mockResolvedValue({ id: 42, name: '生产集群', configuration_locked: true, k8s_version: '1.30.14' });
     listNodes.mockResolvedValue({ items: [

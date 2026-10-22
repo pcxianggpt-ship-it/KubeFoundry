@@ -27,6 +27,13 @@ public class EtcdBackupService {
     private final SshService ssh;
     private final EtcdRestoreScripts scripts;
     private final EtcdRestoreTools tools;
+    private EtcdSnapshotImportRepository imports;
+    private InstallationSnapshotService installations;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void imports(EtcdSnapshotImportRepository imports) { this.imports = imports; }
+    @org.springframework.beans.factory.annotation.Autowired
+    void installations(InstallationSnapshotService installations) { this.installations = installations; }
 
     public EtcdBackupService(ClusterRepository clusters, NodeRepository nodes,
             RemoteSessionProvider sessions, SshService ssh, EtcdRestoreScripts scripts, EtcdRestoreTools tools) {
@@ -52,7 +59,8 @@ public class EtcdBackupService {
                         "无法读取该控制节点的受管备份，请检查 SSH/root 权限和备份目录"));
             }
         }
-        items.sort(Comparator.comparing(Backup::createdAt).reversed().thenComparingLong(Backup::nodeId));
+        items.sort(Comparator.comparing((Backup backup) -> backup.createdAt() == null ? backup.importedAt() : backup.createdAt(),
+                Comparator.nullsLast(Comparator.reverseOrder())).thenComparingLong(Backup::nodeId));
         boolean supported = controls.size() == 1;
         return new Catalog(List.copyOf(items), List.copyOf(errors), supported,
                 supported ? "仅支持原节点拓扑、当前 Kubernetes/etcd 版本不变的恢复；提交时仍会检查安装快照和工具能力"
@@ -67,7 +75,28 @@ public class EtcdBackupService {
             }
         });
         if (result.exitCode() != 0) throw new IllegalArgumentException("受管 etcd 备份扫描失败");
-        return parse(node, result.stdout());
+        List<Backup> found = parse(node, result.stdout());
+        if (imports == null) return found;
+        var imported = imports.findByClusterIdOrderByCreatedAtDesc(cluster.getId());
+        long sourceJob = -1;
+        if (!imported.isEmpty() && installations != null) {
+            try { sourceJob = installations.latestInstallContext(cluster.getId()).jobId(); }
+            catch (IllegalArgumentException ignored) { /* 缺少当前来源时只展示文件，不允许恢复导入备份。 */ }
+        }
+        final long expectedSource = sourceJob;
+        return found.stream().map(backup -> {
+            var sources = imported.stream().filter(value -> backup.backupId().equals(value.getBackupId())
+                    && backup.sha256().equals(value.getSha256())).toList();
+            if (sources.isEmpty()) return backup;
+            var value = sources.get(0);
+            boolean validated = sources.stream().anyMatch(candidate -> "ready".equals(candidate.getStatus())
+                    && candidate.getSourceInstallJobId() == expectedSource);
+            return new Backup(backup.nodeId(), backup.hostname(), backup.backupId(), value.getOriginalCreatedAt(),
+                    backup.bytes(), backup.revision(), backup.sha256(), backup.integrity(),
+                    validated ? backup.message() : "导入来源未完成当前原安装校验，请重新导入核对", "imported",
+                    value.getCreatedAt() == null ? null : value.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toString(),
+                    value.getFilename(), validated);
+        }).toList();
     }
 
     static List<Backup> parse(Node node, String output) {
@@ -100,7 +129,14 @@ public class EtcdBackupService {
 
     public record Backup(@JsonProperty("node_id") long nodeId, String hostname,
             @JsonProperty("backup_id") String backupId, @JsonProperty("created_at") String createdAt,
-            long bytes, long revision, String sha256, String integrity, String message) { }
+            long bytes, long revision, String sha256, String integrity, String message, String source,
+            @JsonProperty("imported_at") String importedAt, @JsonProperty("original_filename") String originalFilename,
+            @JsonProperty("source_validated") boolean sourceValidated) {
+        public Backup(long nodeId, String hostname, String backupId, String createdAt, long bytes, long revision,
+                String sha256, String integrity, String message) {
+            this(nodeId, hostname, backupId, createdAt, bytes, revision, sha256, integrity, message, "managed", null, null, true);
+        }
+    }
     public record ScanError(@JsonProperty("node_id") long nodeId, String hostname, String message) { }
     public record Catalog(List<Backup> items, List<ScanError> errors,
             @JsonProperty("restore_supported") boolean restoreSupported, String restriction) { }

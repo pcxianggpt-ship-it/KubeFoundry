@@ -33,6 +33,20 @@ public class ClusterRestoreService {
     private final RemoteSessionProvider sessions;
     private final EtcdRestoreTools tools;
     private final ObjectMapper mapper;
+    private EtcdSnapshotImportRepository imports;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void imports(EtcdSnapshotImportRepository imports) { this.imports = imports; }
+
+    private void requireImportSource(long clusterId, Request request, long installJobId) {
+        if (imports == null) return;
+        var sources = imports.findByClusterIdOrderByCreatedAtDesc(clusterId).stream()
+                .filter(value -> request.backupId().equals(value.getBackupId()) && request.sha256().equals(value.getSha256())).toList();
+        if (!sources.isEmpty() && sources.stream().noneMatch(value -> "ready".equals(value.getStatus())
+                && value.getSourceInstallJobId() == installJobId)) {
+            throw new IllegalArgumentException("导入快照没有匹配当前原安装来源的成功校验记录，请重新导入核对");
+        }
+    }
 
     public ClusterRestoreService(ClusterRepository clusters, NodeRepository nodes,
             InstallationSnapshotService installations, ClusterRestoreSnapshotRepository snapshots,
@@ -58,6 +72,7 @@ public class ClusterRestoreService {
         requireRequest(cluster, request);
         InstallationSnapshotService.LatestInstallContext context = installations.latestInstallContext(clusterId);
         Node primary = validateContext(cluster, nodes.findByClusterIdOrderById(clusterId), context);
+        requireImportSource(clusterId, request, context.jobId());
         if (request.nodeId() != primary.getId()) throw new IllegalArgumentException("只能选择原单控制节点的受管备份");
         EtcdBackupService.Backup selected;
         try {
@@ -73,6 +88,7 @@ public class ClusterRestoreService {
             InstallationSnapshotService.LatestInstallContext latest = installations.latestInstallContext(clusterId);
             List<Node> targets = nodes.findByClusterIdOrderById(clusterId);
             Node control = validateContext(admitted, targets, latest);
+            requireImportSource(clusterId, request, latest.jobId());
             if (latest.jobId() != context.jobId() || !latest.payload().equals(context.payload())
                     || !Objects.equals(control.getId(), primary.getId())) {
                 throw new IllegalArgumentException("恢复准备期间原安装快照或节点发生变化，请重新选择备份");

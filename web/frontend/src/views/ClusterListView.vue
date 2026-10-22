@@ -170,7 +170,7 @@ async function enrichClusterStatus(cluster, mode) {
       .slice()
       .sort((left, right) => Number(right.id || 0) - Number(left.id || 0));
     if (mode === 'recovery') {
-      return { ...cluster, recovery_running: jobs.some((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore'].includes(job.job_type)
+      return { ...cluster, recovery_running: jobs.some((job) => ['precheck', 'install', 'component_install', 'component_uninstall', 'component_reinstall', 'reset', 'restore', 'etcd_import'].includes(job.job_type)
         && ['pending', 'running'].includes(job.status)), latest_reset: jobs.find((job) => job.job_type === 'reset') };
     }
     const install = jobs.find((job) => ['install', 'component_install'].includes(job.job_type));

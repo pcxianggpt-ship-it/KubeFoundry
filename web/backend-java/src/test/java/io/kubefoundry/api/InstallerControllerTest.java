@@ -64,6 +64,9 @@ class InstallerControllerTest {
     @MockBean
     RemoteStepRunner runner;
 
+    @MockBean
+    io.kubefoundry.installer.InstallPreviewService previews;
+
     Cluster cluster;
     Node node;
 
@@ -110,7 +113,7 @@ class InstallerControllerTest {
     }
 
     @Test
-    void exposesPlanSettingsPrecheckResultsAndAcceptedInstallContracts() throws Exception {
+    void exposesPlanSettingsPrecheckResultsAndRequiresInstallConfirmation() throws Exception {
         mvc.perform(get("/api/clusters/{id}/install-plan", cluster.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(16))
@@ -159,9 +162,8 @@ class InstallerControllerTest {
         mvc.perform(post("/api/clusters/{id}/install", cluster.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.job_id").isNumber())
-                .andExpect(jsonPath("$.status").value("pending"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSTALL_CONFIRMATION_STALE"));
         org.assertj.core.api.Assertions.assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
     }
 

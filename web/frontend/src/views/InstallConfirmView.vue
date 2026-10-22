@@ -40,6 +40,9 @@
         </ul></div>
       </section>
       <el-alert v-if="scopeError" data-testid="install-scope-error" :title="scopeError" type="error" show-icon :closable="false" />
+      <section class="confirm-install-plan" data-testid="planned-component-versions">
+        <ComponentVersionList :versions="preview.versions || []" />
+      </section>
       <section class="confirm-install-plan" aria-labelledby="install-plan-heading">
         <div class="panel-heading"><div><h2 id="install-plan-heading">安装计划</h2><p>按部署单元组织，共 {{ deploymentUnits.length }} 个单元、{{ plan.length }} 个步骤。</p></div></div>
         <DeploymentUnitList :units="deploymentUnits" :selectable="false" aria-label="安装计划部署单元" />
@@ -47,8 +50,17 @@
       <el-alert title="安装将修改目标服务器的软件包、网络、容器运行时和 Kubernetes 服务。任务开始后请勿关闭管理服务。" type="warning" show-icon :closable="false" />
       <footer class="confirm-actions">
         <div class="confirm-risk"><el-checkbox data-testid="confirm-install-risk" v-model="riskConfirmed">我已核对目标集群、节点范围和关键配置</el-checkbox><small v-if="!installationScopeValid">节点 IP 修正后才可开始安装</small></div>
-        <el-button data-testid="start-install" type="primary" :icon="VideoPlay" :loading="starting" :disabled="!riskConfirmed || !installationScopeValid" @click="start">开始安装</el-button>
+        <el-button data-testid="start-install" type="primary" :icon="VideoPlay" :loading="starting" :disabled="!riskConfirmed || !installationScopeValid || !preview.confirmation_id" @click="showConfirmation">开始安装</el-button>
       </footer>
+      <el-dialog v-model="confirmationOpen" title="确认开始安装" width="min(640px, 92vw)" :close-on-click-modal="false" :close-on-press-escape="!starting" :show-close="!starting" :before-close="closeConfirmation" destroy-on-close>
+        <p>即将在 <strong>{{ cluster.name }}</strong> 的 {{ nodes.length }} 个节点执行以下安装计划。</p>
+        <ComponentVersionList :versions="preview.versions || []" title="本次确认版本" />
+        <p class="field-hint">确认后开始修改目标服务器；配置或介质发生变化时，需要重新预检查。</p>
+        <template #footer>
+          <el-button data-testid="cancel-install-confirmation" :disabled="starting" @click="confirmationOpen = false">取消</el-button>
+          <el-button data-testid="submit-install-confirmation" type="primary" :loading="starting" @click="start">确认并开始安装</el-button>
+        </template>
+      </el-dialog>
     </template>
   </section>
 </template>
@@ -58,9 +70,10 @@ import { computed, onMounted, ref } from 'vue';
 import { ArrowLeft, CircleCheckFilled, Refresh, VideoPlay, WarningFilled } from '@element-plus/icons-vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import DeploymentUnitList from '../components/jobs/DeploymentUnitList.vue';
+import ComponentVersionList from '../components/jobs/ComponentVersionList.vue';
 import NodeRoleBadge from '../components/nodes/NodeRoleBadge.vue';
 import { groupDeploymentUnits } from '../components/jobs/deploymentUnits';
-import { getCluster, getClusterSettings, getInstallPlan, listJobs, listNodes, startInstall } from '../api/client';
+import { getCluster, getClusterSettings, getInstallPlan, getInstallPreview, listJobs, listNodes, startInstall } from '../api/client';
 import { safeErrorMessage } from '../utils/redaction';
 
 const route = useRoute();
@@ -73,6 +86,8 @@ const settings = ref({ paths: {}, env: {}, advanced: {} });
 const loading = ref(true);
 const starting = ref(false);
 const riskConfirmed = ref(false);
+const confirmationOpen = ref(false);
+const preview = ref({});
 const errorMessage = ref('');
 const backRoute = computed(() => ({ name: 'install-overview', params: { clusterId } }));
 const deploymentUnits = computed(() => groupDeploymentUnits(plan.value));
@@ -92,7 +107,7 @@ const registrySummary = computed(() => {
 onMounted(load);
 function items(payload) { return Array.isArray(payload) ? payload : payload?.items || []; }
 async function load() {
-  loading.value = true; errorMessage.value = '';
+  loading.value = true; errorMessage.value = ''; riskConfirmed.value = false; preview.value = {};
   try {
     const [clusterPayload, nodePayload, settingPayload, jobPayload, planPayload] = await Promise.all([
       getCluster(clusterId), listNodes(clusterId), getClusterSettings(clusterId), listJobs(clusterId),
@@ -104,16 +119,24 @@ async function load() {
     plan.value = items(planPayload);
     const passed = items(jobPayload).some((job) => job.job_type === 'precheck' && job.status === 'success');
     if (!passed) throw new Error('未找到成功的部署预检查，请返回预检查阶段重新执行。');
+    preview.value = await getInstallPreview(clusterId);
   } catch (error) { errorMessage.value = safeErrorMessage(error, '安装确认信息加载失败，请重试。'); }
   finally { loading.value = false; }
 }
+function showConfirmation() {
+  if (riskConfirmed.value && installationScopeValid.value && preview.value.confirmation_id && !starting.value) confirmationOpen.value = true;
+}
+function closeConfirmation(done) { if (!starting.value) done(); }
 async function start() {
-  if (!riskConfirmed.value || !installationScopeValid.value || starting.value) return;
+  if (!confirmationOpen.value || !riskConfirmed.value || !installationScopeValid.value || !preview.value.confirmation_id || starting.value) return;
   starting.value = true; errorMessage.value = '';
   try {
-    const accepted = await startInstall(clusterId);
+    const accepted = await startInstall(clusterId, preview.value.confirmation_id);
     await router.push({ name: 'cluster-job-execution', params: { clusterId, jobId: String(accepted.job_id || accepted.id) } });
-  } catch (error) { errorMessage.value = safeErrorMessage(error, '安装任务启动失败，请检查预检查状态。'); }
+  } catch (error) {
+    confirmationOpen.value = false;
+    errorMessage.value = safeErrorMessage(error, '安装任务启动失败，请检查预检查状态。');
+  }
   finally { starting.value = false; }
 }
 function isValidIpv4(value) {

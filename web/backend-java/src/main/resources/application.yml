@@ -4,6 +4,9 @@ server:
 kubefoundry:
   app-dir: ${KF_APP_DIR:${user.dir}}
   data-dir: ${KF_DATA_DIR:data}
+  etcd-import:
+    max-bytes: ${KF_ETCD_IMPORT_MAX_BYTES:2147483648}
+    max-staging-bytes: ${KF_ETCD_IMPORT_MAX_STAGING_BYTES:4294967296}
   jobs:
     workers: ${KF_JOB_WORKERS:5}
     queue-capacity: ${KF_JOB_QUEUE_CAPACITY:100}

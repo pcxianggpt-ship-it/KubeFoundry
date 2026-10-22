@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -91,6 +92,24 @@ class ClusterRestoreServiceTest {
         ReflectionTestUtils.setField(cluster, "kubernetesVersion", "1.31.0");
         assertThatThrownBy(() -> service.start(1L, request())).hasMessageContaining("软件版本");
         verifyNoInteractions(backups, jobs);
+    }
+
+    @Test void importedBackupRequiresASuccessfulCheckAgainstTheCurrentInstallationSource() throws Exception {
+        var repository = mock(EtcdSnapshotImportRepository.class);
+        service.imports(repository);
+        var upload = new EtcdImportStorage.Upload(UUID.randomUUID().toString(), java.nio.file.Path.of("unused"), digest, 4096, "original.db");
+        var imported = new EtcdSnapshotImport(upload, 1L, 90L, 69L);
+        imported.ready(backupId, null);
+        when(repository.findByClusterIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(imported));
+        assertThatThrownBy(() -> service.start(1L, request())).hasMessageContaining("当前原安装来源");
+        verifyNoInteractions(backups, jobs);
+        var current = new EtcdSnapshotImport(upload, 1L, 91L, 70L);
+        current.registering(backupId);
+        current.state("failed", "登记后断连");
+        when(repository.findByClusterIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(current));
+        assertThatThrownBy(() -> service.start(1L, request())).hasMessageContaining("成功校验记录");
+        current.ready(backupId, null);
+        assertThat(service.start(1L, request())).isEqualTo(99L);
     }
 
     @Test

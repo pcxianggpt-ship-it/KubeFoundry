@@ -17,6 +17,7 @@ tests=(
     test_environment_sysctl.sh
     test_etcd_backup.sh
     test_etcd_restore.sh
+    test_etcd_import.sh
     test_fixed_api_server_port.sh
     test_jre_target_jdk.sh
     test_managed_config_ownership.sh
