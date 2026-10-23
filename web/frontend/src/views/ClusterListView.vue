@@ -84,30 +84,32 @@
             </td>
             <td>{{ formatUpdatedAt(cluster.updated_at) }}</td>
             <td class="cluster-row__action-cell">
-              <RouterLink
-                v-if="mode === 'install'"
-                data-testid="install-cluster-detail"
-                class="cluster-row__action cluster-row__detail-action"
-                :to="{ name: 'install-overview', params: { clusterId: String(cluster.id) } }"
-              >
-                详情
-              </RouterLink>
-              <RouterLink
-                v-if="presentation(cluster).to"
-                class="cluster-row__action"
-                :to="presentation(cluster).to"
-              >
-                {{ presentation(cluster).actionText }}
-                <ArrowRight aria-hidden="true" />
-              </RouterLink>
-              <span
-                v-else
-                class="cluster-row__action is-disabled"
-                aria-disabled="true"
-                title="当前任务信息尚未就绪"
-              >
-                {{ presentation(cluster).actionText }}
-              </span>
+              <div class="cluster-row__actions">
+                <RouterLink
+                  v-if="mode === 'install'"
+                  data-testid="install-cluster-detail"
+                  class="cluster-row__action cluster-row__detail-action"
+                  :to="{ name: 'install-overview', params: { clusterId: String(cluster.id) } }"
+                >
+                  详情
+                </RouterLink>
+                <RouterLink
+                  v-if="presentation(cluster).to"
+                  class="cluster-row__action"
+                  :to="presentation(cluster).to"
+                >
+                  {{ presentation(cluster).actionText }}
+                  <ArrowRight aria-hidden="true" />
+                </RouterLink>
+                <span
+                  v-else
+                  class="cluster-row__action is-disabled"
+                  aria-disabled="true"
+                  title="当前任务信息尚未就绪"
+                >
+                  {{ presentation(cluster).actionText }}
+                </span>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -313,3 +315,13 @@ function formatUpdatedAt(value) {
   }).format(date);
 }
 </script>
+
+<style scoped>
+.cluster-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 16px;
+}
+</style>
