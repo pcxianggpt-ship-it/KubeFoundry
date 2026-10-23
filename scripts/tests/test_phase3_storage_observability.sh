@@ -58,6 +58,7 @@ case "$*" in
   *"get --raw=/readyz"*) printf 'ok\n' ;;
   *"rollout status deployment/minio-operator"*) printf 'deployment successfully rolled out\n' ;;
   *"get tenant kubemate-minio"*"status.currentState"*) printf 'Initialized' ;;
+  *"get tenant kubemate-minio"*"kubefoundry"*) printf '%s' "${KF_STORAGE_MINIO_LEGACY_SELECTOR:-}" ;;
   *"get tenant kubemate-minio"*"spec.pools"*) printf '20Gi|500m|3|1Gi|6Gi' ;;
   *"get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"--no-headers"*) printf 'minio-0 1/1 Running\nminio-1 1/1 Running\nminio-2 1/1 Running\nminio-3 1/1 Running\n' ;;
   *"get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"jsonpath"*) printf '500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n' ;;
@@ -66,7 +67,8 @@ case "$*" in
   *"get service kubemate-minio-hl"*) printf 'service/kubemate-minio-hl\n' ;;
   *"get secret kubemate-minio-env"*"--ignore-not-found"*)
     case "${KF_STORAGE_MINIO_SECRET_MODE:-absent}" in
-      existing) printf 'kubemate-minio-env|kubefoundry|storage_observability|present' ;;
+      existing) printf 'kubemate-minio-env|kubefactory|storage_observability|present' ;;
+      legacy) printf 'kubemate-minio-env|kubefoundry|storage_observability|present' ;;
       conflict) printf 'kubemate-minio-env|other|storage_observability|present' ;;
       query_failed) exit 1 ;;
     esac ;;
@@ -195,6 +197,10 @@ cmp "${KF_COMPONENT_RESOURCE_DIR}/tenant.yaml" "${KF_STORAGE_MINIO_SOURCE}"
 # 保留凭据的重装不得再生成 Secret；冲突和查询失败须在首次 apply 前拒绝。
 KF_STORAGE_MINIO_SECRET_MODE=existing bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
 ! grep -q '^secretGenerator:' "${KF_STORAGE_MINIO_PATCH}.kustomization"
+KF_STORAGE_MINIO_SECRET_MODE=legacy KF_STORAGE_MINIO_LEGACY_SELECTOR=true \
+    bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
+! grep -q '^secretGenerator:' "${KF_STORAGE_MINIO_PATCH}.kustomization"
+grep -Fq 'label nodes worker-a worker-b worker-c worker-d kubefoundry.io/minio=true --overwrite' "${KF_STORAGE_KUBECTL_LOG}"
 for secret_mode in conflict query_failed; do
     prior_apply_count=$(grep -c '^apply ' "${KF_STORAGE_KUBECTL_LOG}")
     if KF_STORAGE_MINIO_SECRET_MODE="$secret_mode" bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
@@ -233,7 +239,7 @@ for group in loki alloy; do
     done
 done
 unset KF_STORAGE_POD_MODE
-grep -q -- '^upgrade --install openebs .*openebs-4.2.0.tgz --namespace kubemate-system .*--labels app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=openebs.*-f .*openebs-values.yaml -f /tmp/' "${KF_STORAGE_HELM_LOG}" || {
+grep -q -- '^upgrade --install openebs .*openebs-4.2.0.tgz --namespace kubemate-system .*--labels app.kubernetes.io/managed-by=kubefactory,kubefactory.io/component-group=openebs.*-f .*openebs-values.yaml -f /tmp/' "${KF_STORAGE_HELM_LOG}" || {
     printf 'OpenEBS Helm 调用不符合预期:\n' >&2
     cat "${KF_STORAGE_HELM_LOG}" >&2
     exit 1
@@ -243,11 +249,11 @@ grep -q -- 'loki-5.45.0.tgz.*-f .*values.yaml -f /tmp/' "${KF_STORAGE_HELM_LOG}"
 grep -q -- '--set read.replicas=3 --set write.replicas=3 --set backend.replicas=3 --set loki.commonConfig.replication_factor=3 --set sidecar.image.repository=registry:5000/ghcr.io/kiwigrid/k8s-sidecar --set loki.storage.s3.endpoint=kubemate-minio-hl:9000' "${KF_STORAGE_HELM_LOG}"
 grep -q -- '--set memberlist.service.publishNotReadyAddresses=true' "${KF_STORAGE_HELM_LOG}"
 grep -q -- 'alloy-1.4.0.tgz.*-f .*alloy-values.yaml' "${KF_STORAGE_HELM_LOG}"
-grep -q -- 'apply --server-side --field-manager=kubefoundry --force-conflicts -f /tmp/' "${KF_STORAGE_KUBECTL_LOG}"
+grep -q -- 'apply --server-side --field-manager=kubefactory --force-conflicts -f /tmp/' "${KF_STORAGE_KUBECTL_LOG}"
 grep -q -- 'apply -k .*/tenant' "${KF_STORAGE_KUBECTL_LOG}"
-grep -q -- 'label --overwrite -k .*/tenant app.kubernetes.io/managed-by=kubefoundry kubefoundry.io/component-group=storage_observability' \
+grep -q -- 'label --overwrite -k .*/tenant app.kubernetes.io/managed-by=kubefactory kubefactory.io/component-group=storage_observability' \
     "${KF_STORAGE_KUBECTL_LOG}"
-grep -q -- 'label nodes worker-a worker-b worker-c worker-d kubefoundry.io/minio=true --overwrite' "${KF_STORAGE_KUBECTL_LOG}"
+grep -q -- 'label nodes worker-a worker-b worker-c worker-d kubefactory.io/minio=true --overwrite' "${KF_STORAGE_KUBECTL_LOG}"
 grep -q -- "wait --for=jsonpath={.status.currentState}=Initialized tenant/kubemate-minio --namespace kubemate-system --timeout 10m" "${KF_STORAGE_KUBECTL_LOG}"
 grep -A1 '/requests/storage$' "${KF_STORAGE_MINIO_PATCH}" | grep -q 'value: "20Gi"'
 grep -A1 '/requests/cpu$' "${KF_STORAGE_MINIO_PATCH}" | grep -q 'value: "500m"'

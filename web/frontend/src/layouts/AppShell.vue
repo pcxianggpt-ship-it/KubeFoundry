@@ -5,7 +5,7 @@
       <header class="app-global-bar">
         <div class="app-global-inner">
           <RouterLink class="brand-link" :to="{ name: 'cluster-config-list' }" @click="closeNavigation()">
-            <strong>KubeFoundry</strong>
+            <strong>KubeFactory</strong>
           </RouterLink>
           <button
             ref="menuButton"
@@ -58,7 +58,7 @@
 
     <template v-else>
       <div class="mobile-brand">
-        <RouterLink :to="{ name: 'cluster-config-list' }">KubeFoundry</RouterLink>
+        <RouterLink :to="{ name: 'cluster-config-list' }">KubeFactory</RouterLink>
         <ThemeSwitcher location="classic-mobile" />
       </div>
       <button
@@ -81,7 +81,7 @@
         :inert="isMobile && !navigationOpen ? '' : undefined"
       >
         <RouterLink class="brand-link" :to="{ name: 'cluster-config-list' }" @click="closeNavigation()">
-          <strong>KubeFoundry</strong>
+          <strong>KubeFactory</strong>
         </RouterLink>
         <span class="app-version">v{{ version }}</span>
         <nav aria-label="主导航" class="primary-navigation">

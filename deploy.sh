@@ -8,14 +8,15 @@ unset KF_DEPLOY_BASH_REEXEC
 
 #===============================================================================
 # 脚本名称：deploy.sh
-# 功能：部署 KubeFoundry v0.3.3 Java Web 服务
-# 作者：KubeFoundry Team
+# 功能：部署 KubeFactory v0.3.3 Java Web 服务
+# 作者：KubeFactory Team
 # 版本：2.0.0
 #===============================================================================
 
 set -euo pipefail
 
-SERVICE_NAME="kubefoundry-web"
+SERVICE_NAME="kubefactory-web"
+SERVICE_DIR="/etc/systemd/system"
 DEPLOY_ROOT="$(pwd -P)"
 APP_DIR="${DEPLOY_ROOT}/app"
 DATA_DIR="${DEPLOY_ROOT}/data"
@@ -32,10 +33,10 @@ log_error() { printf '[ERROR] %s\n' "$*" | tee -a "${LOG_DIR}/deploy.log" >&2; }
 
 show_usage() {
     cat <<'EOF'
-KubeFoundry v0.3.3 Java Web 一键部署脚本
+KubeFactory v0.3.3 Java Web 一键部署脚本
 
 用法:
-  sudo bash deploy.sh [--port PORT] kubefoundry-web-v0.3.3-<架构>.tar.gz
+  sudo bash deploy.sh [--port PORT] kubefactory-web-v0.3.3-<架构>.tar.gz
   sudo bash deploy.sh --status|--restart|--stop|--uninstall
 
 选项:
@@ -131,7 +132,7 @@ extract_and_validate_package() {
     release_dir="$(find "${TEMP_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
     [ -n "${release_dir}" ] || { log_error "发布包中未找到发布目录"; return 1; }
     validate_extracted_links "${release_dir}" || return 1
-    for path in runtime/bin/java runtime/.architecture app/kubefoundry.jar web/index.html \
+    for path in runtime/bin/java runtime/.architecture app/kubefactory.jar web/index.html \
         tools/helm-amd tools/helm-arm tools/yq_linux_amd64 tools/yq_linux_arm64 \
         tools/etcdutl-amd64 tools/etcdutl-arm64 tools/etcd-LICENSE scripts/run-step.sh scripts/lib/logger.sh \
         scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh \
@@ -175,12 +176,42 @@ install_release() {
     mv "${new_templates}" "${DEPLOY_ROOT}/templates"
 }
 
+# 仅接管当前部署目录的服务；旧名称先停用，防止两个进程打开同一数据库。
+stop_existing_services() {
+    [ "${TEST_MODE}" != "1" ] || return 0
+    local name unit
+    for name in "${SERVICE_NAME}" kubefoundry-web; do
+        unit="${SERVICE_DIR}/${name}.service"
+        if [ -e "${unit}" ] || [ -L "${unit}" ]; then
+            [ -f "${unit}" ] && [ ! -L "${unit}" ] \
+                && grep -Fxq "WorkingDirectory=${APP_DIR}" "${unit}" \
+                && grep -Fxq "Environment=KF_DATA_DIR=${DATA_DIR}" "${unit}" || {
+                    log_error "服务 ${name} 不属于当前部署目录，请先核对: ${unit}"
+                    return 1
+                }
+        elif [ "$(systemctl show "${name}.service" --property LoadState --value)" != not-found ]; then
+            log_error "服务 ${name} 已从其他位置加载，请先核对后再部署"
+            return 1
+        fi
+    done
+    for name in "${SERVICE_NAME}" kubefoundry-web; do
+        unit="${SERVICE_DIR}/${name}.service"
+        [ -f "${unit}" ] || continue
+        systemctl stop "${name}.service" || { log_error "停止 ${name} 失败"; return 1; }
+        if [ "${name}" = kubefoundry-web ]; then
+            systemctl disable "${name}.service" || { log_error "停用旧服务失败"; return 1; }
+            rm -f -- "${unit}"
+            log_info "旧服务已停用，将使用 ${SERVICE_NAME}"
+        fi
+    done
+}
+
 write_service_file() {
-    local service_file="/etc/systemd/system/${SERVICE_NAME}.service"
+    local service_file="${SERVICE_DIR}/${SERVICE_NAME}.service"
     [ "${TEST_MODE}" = "1" ] && service_file="${LOG_DIR}/${SERVICE_NAME}.service.test"
     cat > "${service_file}" <<EOF
 [Unit]
-Description=KubeFoundry v0.3.3 Web Wizard
+Description=KubeFactory v0.3.3 Web Wizard
 After=network-online.target
 Wants=network-online.target
 
@@ -191,7 +222,7 @@ Environment=KF_DATA_DIR=${DATA_DIR}
 Environment=KF_LOG_DIR=${LOG_DIR}
 Environment=KF_WEB_DIR=${APP_DIR}/web
 Environment=KF_APP_DIR=${DEPLOY_ROOT}
-ExecStart=${APP_DIR}/runtime/bin/java -jar ${APP_DIR}/app/kubefoundry.jar --server.port=${PORT} --kubefoundry.project-dir=${DEPLOY_ROOT}
+ExecStart=${APP_DIR}/runtime/bin/java -jar ${APP_DIR}/app/kubefactory.jar --server.port=${PORT} --kubefactory.project-dir=${DEPLOY_ROOT}
 Restart=on-failure
 RestartSec=5
 SuccessExitStatus=143
@@ -210,7 +241,7 @@ start_service() {
     local attempt
     for attempt in $(seq 1 60); do
         if curl -fsS "http://127.0.0.1:${PORT}/api/health" | grep -q '"status":"ok"'; then
-            log_success "KubeFoundry Web 已启动，监听端口 ${PORT}"
+            log_success "KubeFactory Web 已启动，监听端口 ${PORT}"
             return
         fi
         sleep 1
@@ -222,6 +253,25 @@ start_service() {
     return 1
 }
 
+show_access_address() {
+    local address interface
+    # 读取默认路由和本机地址，不需要访问外网。
+    interface="$(ip -4 route show default 2>/dev/null | awk '/^default/ { for (i=1;i<NF;i++) if ($i == "dev") { print $(i+1); exit } }' || true)"
+    address=""
+    if [ -n "${interface}" ]; then
+        address="$(ip -o -4 addr show dev "${interface}" scope global 2>/dev/null | awk '{ split($4,a,"/"); print a[1]; exit }' || true)"
+    fi
+    if [ -z "${address}" ]; then
+        address="$(hostname -I 2>/dev/null | awk '{ for(i=1;i<=NF;i++) if ($i !~ /^127\./ && $i != "::1" && $i !~ /^fe80:/) { print $i; exit } }' || true)"
+    fi
+    if [ -z "${address}" ]; then
+        log_info "未检测到可用网卡 IP，请使用服务器实际 IP 访问，端口 ${PORT}"
+        address=127.0.0.1
+    fi
+    case "${address}" in *:*) address="[${address}]" ;; esac
+    log_success "访问地址: http://${address}:${PORT}"
+}
+
 main() {
     parse_arguments "$@"
     mkdir -p "${LOG_DIR}"
@@ -229,15 +279,17 @@ main() {
     check_environment
     validate_archive_entries
     # 父进程持有解压目录，确保命令替换内部失败时 EXIT 清理仍能找到它。
-    TEMP_DIR="$(mktemp -d -t kubefoundry-deploy.XXXXXXXXXX)"
+    TEMP_DIR="$(mktemp -d -t kubefactory-deploy.XXXXXXXXXX)"
     local release_dir
     release_dir="$(extract_and_validate_package)"
     log_info "部署目录: ${DEPLOY_ROOT}"
     log_info "发布版本: $(cat "${release_dir}/VERSION")"
+    stop_existing_services
     install_release "${release_dir}"
     write_service_file
     start_service
     [ "${TEST_MODE}" = "1" ] || systemctl disable firewalld --now
+    show_access_address
 }
 
 main "$@"

@@ -16,7 +16,7 @@
     </section>
     <template v-else-if="cluster">
       <el-alert title="远程重置不可恢复" type="error" show-icon :closable="false">
-        <template #default>将清理 KubeFoundry 管理的 Kubernetes 数据、网络配置，以及 nerdctl 默认命名空间中的全部容器。集群配置和任务历史会保留。</template>
+        <template #default>将清理 KubeFactory 管理的 Kubernetes 数据、网络配置，以及 nerdctl 默认命名空间中的全部容器。集群配置和任务历史会保留。</template>
       </el-alert>
       <section class="reset-scope" aria-label="远程重置范围">
         <div><h2>目标节点</h2><ul><li v-for="node in nodes" :key="node.id"><strong>{{ node.hostname }}</strong><span>{{ node.ip || '-' }}</span><span>{{ roleLabel(node.roles) }}</span></li></ul></div>
@@ -25,7 +25,7 @@
           <h2>安全清理规则</h2>
           <ul>
             <li>失败或中断的最近安装任务也可以按其安装快照执行重置</li>
-            <li>仅在安装记录证明 Helm 已执行时，才清理 KubeFoundry 受管组件</li>
+            <li>仅在安装记录证明 Helm 已执行时，才清理 KubeFactory 受管组件</li>
             <li>如果受管基线配置已被人工修改，重置将停止并保留现有内容</li>
           </ul>
         </div>

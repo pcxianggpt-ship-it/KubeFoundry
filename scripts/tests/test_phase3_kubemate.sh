@@ -163,21 +163,21 @@ bash "${install_script}" > "${TMP}/install-default.log"
 
 grep -Fxq -- 'create configmap kubemate-etc --namespace kubemate-system --from-file=k8s_config.yml='"${KUBECONFIG}"' --dry-run=client -o yaml' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
-grep -Fxq -- 'apply --server-side --field-manager=kubefoundry --force-conflicts -f '"${RESOURCES}"'/kubemate-crds.yml' \
+grep -Fxq -- 'apply --server-side --field-manager=kubefactory --force-conflicts -f '"${RESOURCES}"'/kubemate-crds.yml' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
 grep -Fxq -- 'wait --for=condition=Established customresourcedefinition.apiextensions.k8s.io/users.example.io --timeout 180s' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
 grep -Fxq -- 'apply -f '"${RESOURCES}"'/kubemate-resources.yml' "${KF_KUBEMATE_KUBECTL_LOG}"
-grep -Fxq -- 'label --overwrite -f '"${RESOURCES}"'/kubemate-resources.yml app.kubernetes.io/managed-by=kubefoundry kubefoundry.io/component-group=kubemate' \
+grep -Fxq -- 'label --overwrite -f '"${RESOURCES}"'/kubemate-resources.yml app.kubernetes.io/managed-by=kubefactory kubefactory.io/component-group=kubemate' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
 grep -Fxq -- 'apply -f '"${RESOURCES}"'/publish-kubemate.yaml' "${KF_KUBEMATE_KUBECTL_LOG}"
-grep -Fxq -- 'label --overwrite -f '"${RESOURCES}"'/publish-kubemate.yaml app.kubernetes.io/managed-by=kubefoundry kubefoundry.io/component-group=kubemate' \
+grep -Fxq -- 'label --overwrite -f '"${RESOURCES}"'/publish-kubemate.yaml app.kubernetes.io/managed-by=kubefactory kubefactory.io/component-group=kubemate' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
 grep -Fxq -- 'get daemonset log-download --namespace kubemate-system' "${KF_KUBEMATE_KUBECTL_LOG}"
 grep -Fxq -- 'rollout status daemonset/log-download --namespace kubemate-system --timeout=10m' \
     "${KF_KUBEMATE_KUBECTL_LOG}"
 
-crd_apply_line=$(grep -nF -- 'apply --server-side --field-manager=kubefoundry --force-conflicts -f '"${RESOURCES}"'/kubemate-crds.yml' \
+crd_apply_line=$(grep -nF -- 'apply --server-side --field-manager=kubefactory --force-conflicts -f '"${RESOURCES}"'/kubemate-crds.yml' \
     "${KF_KUBEMATE_KUBECTL_LOG}" | cut -d: -f1)
 crd_wait_line=$(grep -nF -- 'wait --for=condition=Established customresourcedefinition.apiextensions.k8s.io/users.example.io' \
     "${KF_KUBEMATE_KUBECTL_LOG}" | cut -d: -f1)
@@ -191,7 +191,7 @@ grep -Eq '^[[:space:]]*- ip: 10\.0\.0\.10[[:space:]]*$' "${RESOURCES}/kubemate-r
 grep -Fq -- 'disk-root: /data' "${RESOURCES}/kubemate-resources.yml"
 grep -Fq -- 'disk-root: /media-original' "${MEDIA}/kubemate-resources.yml"
 config_checksum=$(sha256sum "${RESOURCES}/kubemate-resources.yml" | awk '{print $1}')
-grep -Fq -- "\"kubefoundry.io/config-sha256\":\"${config_checksum}\"" "${KF_KUBEMATE_KUBECTL_LOG}"
+grep -Fq -- "\"kubefactory.io/config-sha256\":\"${config_checksum}\"" "${KF_KUBEMATE_KUBECTL_LOG}"
 ! grep -q -- '192.168.0.1' "${RESOURCES}/kubemate-resources.yml"
 ! grep -Eq 'ssh_exec|config_get|get_all_' "${install_script}"
 

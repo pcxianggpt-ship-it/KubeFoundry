@@ -1,4 +1,4 @@
-# KubeFoundry v0.3.0 Kubemate 组件安装开发计划
+# KubeFactory v0.3.0 Kubemate 组件安装开发计划
 
 ## 1. 文档信息
 
@@ -67,10 +67,10 @@
 ### 主要文件
 
 - 新增：`web/backend-java/src/main/resources/db/migration/V10__kubemate_component_model.sql`
-- 修改：`web/backend-java/src/main/java/io/kubefoundry/cluster/Cluster.java`
-- 修改：`web/backend-java/src/main/java/io/kubefoundry/cluster/ClusterComponent.java`
+- 修改：`web/backend-java/src/main/java/io/kubefactory/cluster/Cluster.java`
+- 修改：`web/backend-java/src/main/java/io/kubefactory/cluster/ClusterComponent.java`
 - 新增：`ClusterComponentState.java` 及 Repository。
-- 修改：`web/backend-java/src/test/java/io/kubefoundry/persistence/SchemaMigrationTest.java`
+- 修改：`web/backend-java/src/test/java/io/kubefactory/persistence/SchemaMigrationTest.java`
 - 新增或修改：组件领域模型单元测试。
 
 ### 实施步骤
@@ -291,10 +291,10 @@
 - [x] 统一 `tools/helm-amd` 与 `tools/helm-arm` 的架构映射。
 - [x] 为 Helm 二进制建立 SHA-256 校验。
 - [x] 根据主控制节点架构选择唯一资源。
-- [x] 安装到 `/usr/local/bin/helm` 并记录 KubeFoundry 受管标记。
+- [x] 安装到 `/usr/local/bin/helm` 并记录 KubeFactory 受管标记。
 - [ ] 发现不兼容且非受管 Helm 时预检查失败，不静默覆盖。
 - [x] 验证主控制节点的 `helm version` 和 `helm list -A`。
-- [x] 组件资源分发到 `/tmp/kubefoundry/jobs/{jobId}/resources/{groupKey}`。
+- [x] 组件资源分发到 `/tmp/kubefactory/jobs/{jobId}/resources/{groupKey}`。
 - [x] 只分发实际启用组资源，禁止依赖远端同路径的 `kube-media`。
 - [x] 运行时统一设置 `KUBECONFIG=/etc/kubernetes/admin.conf`。
 - [x] 清理任务临时资源时继续保留任务日志和校验和证据。
@@ -585,7 +585,7 @@
 
 ### 目标
 
-在 Kubernetes 重置前逆序清理受管组件、NFS 系统配置和 KubeFoundry 安装的 Helm，并保护用户资源。
+在 Kubernetes 重置前逆序清理受管组件、NFS 系统配置和 KubeFactory 安装的 Helm，并保护用户资源。
 
 ### 主要文件
 

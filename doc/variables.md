@@ -1,4 +1,4 @@
-# KubeFoundry 变量提取文档
+# KubeFactory 变量提取文档
 
 本文档从 `doc/cmdlist.md` 中提取所有配置变量，用于生成配置文件 `config/cluster.yaml`。
 

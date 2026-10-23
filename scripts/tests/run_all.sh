@@ -2,8 +2,8 @@
 
 #===============================================================================
 # 脚本名称：run_all.sh
-# 功能：执行 KubeFoundry 全部确定性 Bash 单元与静态回归测试
-# 作者：KubeFoundry Team
+# 功能：执行 KubeFactory 全部确定性 Bash 单元与静态回归测试
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -21,6 +21,9 @@ tests=(
     test_fixed_api_server_port.sh
     test_jre_target_jdk.sh
     test_managed_config_ownership.sh
+    test_brand_compatibility.sh
+    test_helm_brand_compatibility.sh
+    test_helm_release_label_migration.sh
     test_package_frontend_isolation.sh
     test_phase2_coredns_affinity.sh
     test_phase3_common.sh
@@ -38,6 +41,7 @@ tests=(
     test_component_lifecycle.sh
     test_verify_contract.sh
     test_web_package_deploy.sh
+    test_deploy_access_address.sh
     test_yum_repo_permissions.sh
 )
 

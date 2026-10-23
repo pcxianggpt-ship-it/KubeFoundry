@@ -11,10 +11,10 @@
         <relativePath/>
     </parent>
 
-    <groupId>io.kubefoundry</groupId>
-    <artifactId>kubefoundry-backend</artifactId>
+    <groupId>io.kubefactory</groupId>
+    <artifactId>kubefactory-backend</artifactId>
     <version>0.2.1</version>
-    <name>KubeFoundry Backend</name>
+    <name>KubeFactory Backend</name>
 
     <properties>
         <java.version>17</java.version>

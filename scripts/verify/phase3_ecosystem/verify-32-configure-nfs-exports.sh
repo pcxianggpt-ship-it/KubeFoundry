@@ -24,7 +24,7 @@ case "${KF_NFS_EXPORTS_MODE}" in
         [ -d "${KF_NFS_SHARE_PATH}" ] || missing "NFS 共享目录不存在"
         systemctl is-active --quiet nfs-server || missing "nfs-server 未运行"
         managed_block_complete "${KF_NFS_EXPORTS_FILE:-/etc/exports}" \
-            '# >>>KubeFoundry NFS exports>>>' '# <<<KubeFoundry NFS exports<<<' || \
+            '# >>>KubeFactory NFS exports>>>' '# <<<KubeFactory NFS exports<<<' || \
             missing "NFS exports 受管块不完整"
         ;;
     external)

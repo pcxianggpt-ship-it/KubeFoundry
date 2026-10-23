@@ -6,7 +6,7 @@ import EtcdRestorePanel from './EtcdRestorePanel.vue';
 import { createAppRouter } from '../../router';
 import { listEtcdBackups, restoreCluster, listEtcdImports } from '../../api/client';
 vi.mock('../../api/client', () => ({ listEtcdBackups: vi.fn(), restoreCluster: vi.fn(), listEtcdImports: vi.fn(), importEtcdSnapshot: vi.fn() }));
-const backup = { node_id: 1, hostname: 'cp-1', backup_id: 'kubefoundry-etcd-20261016T010000Z.db',
+const backup = { node_id: 1, hostname: 'cp-1', backup_id: 'kubefactory-etcd-20261016T010000Z.db',
   created_at: '2026-10-16T01:00:00Z', revision: 42, integrity: 'verified', sha256: 'a'.repeat(64) };
 async function createPanel(props = {}) {
   const router = createAppRouter(createMemoryHistory());

@@ -2,7 +2,7 @@
 
 ## 1. 方案结论
 
-KubeFoundry v0.3.1 使用 MinIO Operator v5.0.14 和 `minio.min.io/v2` Tenant CR，通过本地配置文件部署四节点分布式 MinIO，不再使用单 Pod `minio-dev.yaml`。
+KubeFactory v0.3.1 使用 MinIO Operator v5.0.14 和 `minio.min.io/v2` Tenant CR，通过本地配置文件部署四节点分布式 MinIO，不再使用单 Pod `minio-dev.yaml`。
 
 官方 `minio-dev.yaml` 是单节点、单磁盘的开发评估示例。四 Worker 环境采用 Operator Tenant：
 
@@ -117,7 +117,7 @@ KES（Key Encryption Service）是 MinIO 对接外部 KMS 的密钥服务，用�
 
 参考：[MinIO Operator 字段说明](https://github.com/minio/operator/blob/v5.0.14/docs/operator-fields.md)、[MinIO 服务端加密说明](https://github.com/minio/minio/blob/master/docs/security/README.md)。
 
-## 4. 通过 KubeFoundry 安装
+## 4. 通过 KubeFactory 安装
 
 在组件配置中启用“存储与日志套件”，发起组件补装。安装顺序为：
 
@@ -129,7 +129,7 @@ MinIO 脚本执行以下固定步骤：
 
 1. 校验四个介质配置文件和私有仓库镜像。
 2. 应用 Operator v5.0.14 并等待 CRD 和 Deployment 就绪。
-3. 选择前 4 个 Ready Worker，设置 `kubefoundry.io/minio=true` 标签。
+3. 选择前 4 个 Ready Worker，设置 `kubefactory.io/minio=true` 标签。
 4. 执行 `kubectl apply -k <MinIO资源目录>`。
 5. 等待 Tenant `Initialized`、4 个 Pod Ready、4 个 PVC Bound 和内部 Service 可用。
 6. Loki 从 `kubemate-minio-env` Secret 读取同一份 S3 凭据。
@@ -140,7 +140,7 @@ MinIO 脚本执行以下固定步骤：
 cd /root/app/kube-media/03.setup_file/v1.30.14/minio
 kubectl apply -f minio-operator.yaml
 kubectl rollout status deployment/minio-operator -n kubemate-system --timeout=5m
-kubectl label node k8sw1 k8sw2 k8sw3 k8sw4 kubefoundry.io/minio=true --overwrite
+kubectl label node k8sw1 k8sw2 k8sw3 k8sw4 kubefactory.io/minio=true --overwrite
 kubectl apply -k .
 ```
 
@@ -164,7 +164,7 @@ kubectl get secret kubemate-minio-env -n kubemate-system \
 - MinIO Pod 使用固定版本私有仓库镜像，并以非 root 用户运行。
 - 验收输出不包含 Secret 解码值。
 - 控制端 `data/jobs/<任务ID>/evidence/49-install-minio/<节点>/` 包含脚本、完整资源、日志、结果和 `checksums.sha256`。
-- 远程 `/tmp/kubefoundry/jobs/<任务ID>/resources/storage_observability/49-install-minio/` 在步骤结束后仍存在。
+- 远程 `/tmp/kubefactory/jobs/<任务ID>/resources/storage_observability/49-install-minio/` 在步骤结束后仍存在。
 
 ## 6. Loki 和 Alloy 链路验收
 

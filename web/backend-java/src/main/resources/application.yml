@@ -1,7 +1,7 @@
 server:
   port: "10001"
 
-kubefoundry:
+kubefactory:
   app-dir: ${KF_APP_DIR:${user.dir}}
   data-dir: ${KF_DATA_DIR:data}
   etcd-import:
@@ -17,7 +17,6 @@ spring:
     resources:
       static-locations: file:${KF_WEB_DIR:web}/,classpath:/static/
   datasource:
-    url: jdbc:h2:file:${KF_DATA_DIR:data}/kubefoundry;MODE=PostgreSQL
     username: sa
     password:
     driver-class-name: org.h2.Driver
@@ -30,4 +29,4 @@ spring:
 
 logging:
   file:
-    name: ${KF_LOG_DIR:logs}/kubefoundry.log
+    name: ${KF_LOG_DIR:logs}/kubefactory.log

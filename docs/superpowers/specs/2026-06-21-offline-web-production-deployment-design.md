@@ -1,8 +1,8 @@
-# KubeFoundry Web 离线生产部署设计
+# KubeFactory Web 离线生产部署设计
 
 ## 1. 目标
 
-为 KubeFoundry Web Wizard 提供一键打包和一键部署两个入口：
+为 KubeFactory Web Wizard 提供一键打包和一键部署两个入口：
 
 - `package.sh` 在制作机上构建前端、收集后端源码和纯 Python 离线依赖，生成单个发布压缩包。
 - `deploy.sh` 在目标机上根据发布压缩包完成解压、虚拟环境创建、离线依赖安装、数据库初始化、systemd 服务注册、启动和健康检查。
@@ -11,14 +11,14 @@
 
 ## 2. 部署目录
 
-部署脚本以执行时的当前工作目录 `PWD` 作为部署根目录，不写入 `/opt/kubefoundry` 或 `/var/lib/kubefoundry`。
+部署脚本以执行时的当前工作目录 `PWD` 作为部署根目录，不写入 `/opt/kubefactory` 或 `/var/lib/kubefactory`。
 
 ```text
 ${PWD}/
 ├── package.sh
 ├── deploy.sh
 ├── dist/
-│   └── kubefoundry-web-v0.1.0.tar.gz
+│   └── kubefactory-web-v0.1.0.tar.gz
 ├── web/
 │   ├── backend/
 │   └── frontend/
@@ -71,13 +71,13 @@ http://127.0.0.1:10001/api/health
 `package.sh` 默认生成：
 
 ```text
-dist/kubefoundry-web-v0.1.0.tar.gz
+dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 压缩包内容：
 
 ```text
-kubefoundry-web-v0.1.0/
+kubefactory-web-v0.1.0/
 ├── deploy.sh
 ├── backend/
 ├── frontend-dist/
@@ -99,7 +99,7 @@ kubefoundry-web-v0.1.0/
 前端在联网构建环境中执行测试和构建，最终只将 `dist` 产物放入：
 
 ```text
-kubefoundry-web-v0.1.0/frontend-dist/
+kubefactory-web-v0.1.0/frontend-dist/
 ```
 
 目标服务器不执行 `npm install` 或 `npm run build`。
@@ -108,7 +108,7 @@ kubefoundry-web-v0.1.0/frontend-dist/
 
 `package.sh` 按以下顺序执行：
 
-1. 检查脚本位于 KubeFoundry 项目根目录。
+1. 检查脚本位于 KubeFactory 项目根目录。
 2. 检查 `node`、`npm`、`python3` 和 `pip` 可用。
 3. 读取版本号，默认使用后端包中的 `0.1.0`。
 4. 在 `web/frontend` 执行 `npm ci`、前端测试和生产构建。
@@ -117,7 +117,7 @@ kubefoundry-web-v0.1.0/frontend-dist/
 7. 使用 pip 下载纯 Python 离线依赖到 `wheels/`。
 8. 将目标机使用的 `deploy.sh` 放入发布目录。
 9. 生成 `VERSION` 和 `SHA256SUMS`。
-10. 生成 `dist/kubefoundry-web-v<版本>.tar.gz`。
+10. 生成 `dist/kubefactory-web-v<版本>.tar.gz`。
 11. 校验压缩包可读取并输出文件路径、大小和 SHA-256。
 
 `package.sh` 可重复执行；每次只替换同版本的临时目录和压缩包，不修改源码、数据库或目标机部署目录。
@@ -133,13 +133,13 @@ kubefoundry-web-v0.1.0/frontend-dist/
 5. 检查系统 `python3` 满足最低版本要求并支持 `venv`。
 6. 解压到临时目录并校验 `SHA256SUMS`。
 7. 检查发布包中的后端、前端、wheel 和版本文件完整。
-8. 检查端口 `10001` 是否被其他进程占用；若已由 KubeFoundry 服务监听，则执行幂等更新。
+8. 检查端口 `10001` 是否被其他进程占用；若已由 KubeFactory 服务监听，则执行幂等更新。
 9. 创建 `.venv`、`data` 和 `logs` 目录。
 10. 将应用内容更新到 `${PWD}/app`，但不覆盖或删除 `data/` 和 `logs/`。
 11. 使用系统 Python 创建虚拟环境。
 12. 使用发布包中的 wheel 目录安装依赖，必须启用 `--no-index`。
 13. 将前端构建产物放入 Flask 可提供服务的静态目录。
-14. 设置 `KF_DB_PATH=${PWD}/data/kubefoundry.db` 并初始化 SQLite 数据库。
+14. 设置 `KF_DB_PATH=${PWD}/data/kubefactory.db` 并初始化 SQLite 数据库。
 15. 根据当前绝对路径生成 systemd 服务文件。
 16. 执行 `systemctl daemon-reload`，启用并重启服务。
 17. 轮询 `/api/health`；成功后输出访问地址，失败时输出日志位置和 `journalctl` 排查命令。
@@ -151,14 +151,14 @@ kubefoundry-web-v0.1.0/frontend-dist/
 服务名称：
 
 ```text
-kubefoundry-web.service
+kubefactory-web.service
 ```
 
 关键运行参数：
 
 ```text
 WorkingDirectory=${PWD}/app/backend
-Environment=KF_DB_PATH=${PWD}/data/kubefoundry.db
+Environment=KF_DB_PATH=${PWD}/data/kubefactory.db
 Environment=KF_WEB_HOST=0.0.0.0
 Environment=KF_WEB_PORT=10001
 ExecStart=${PWD}/.venv/bin/gunicorn ...
@@ -183,7 +183,7 @@ bash package.sh
 一键部署默认命令：
 
 ```bash
-sudo bash deploy.sh dist/kubefoundry-web-v0.1.0.tar.gz
+sudo bash deploy.sh dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 脚本提供以下辅助参数：
@@ -200,9 +200,9 @@ sudo bash deploy.sh dist/kubefoundry-web-v0.1.0.tar.gz
 常用维护命令：
 
 ```bash
-systemctl status kubefoundry-web
-systemctl restart kubefoundry-web
-journalctl -u kubefoundry-web -f
+systemctl status kubefactory-web
+systemctl restart kubefactory-web
+journalctl -u kubefactory-web -f
 ```
 
 ## 9. 错误处理
@@ -211,7 +211,7 @@ journalctl -u kubefoundry-web -f
 
 关键失败必须返回非零退出码并给出明确原因，包括：
 
-- 当前目录不是 KubeFoundry 项目根目录；
+- 当前目录不是 KubeFactory 项目根目录；
 - 未使用 root 权限；
 - Node.js、npm、Python 或 pip 在打包机上不可用；
 - 前端测试或构建失败；

@@ -4,7 +4,7 @@
 # 脚本名称：22-install-cni-flannel.sh
 # 功能：安装CNI插件-Flannel（自动适配单栈/双栈网络）
 # 执行机器：k8sc1控制节点执行
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   INSTALL_MEDIA - 安装介质包根目录

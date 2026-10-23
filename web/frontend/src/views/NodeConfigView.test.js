@@ -136,11 +136,11 @@ describe('NodeConfigView', () => {
     expect(entries[0].attributes('open')).toBeDefined();
     expect(entries[1].attributes('open')).toBeUndefined();
     expect(entries[0].text()).toContain('cp-1（10.0.0.1），SSH 用户：app');
-    expect(entries[0].text()).toContain('visudo -f /etc/sudoers.d/zz-kubefoundry-app');
+    expect(entries[0].text()).toContain('visudo -f /etc/sudoers.d/zz-kubefactory-app');
     expect(entries[0].text()).toContain('Defaults:app !requiretty');
     expect(entries[0].text()).toContain('app ALL=(ALL:ALL) NOPASSWD: ALL');
-    expect(entries[0].text()).toContain('chmod 0440 /etc/sudoers.d/zz-kubefoundry-app');
-    expect(entries[0].text()).toContain('chown root:root /etc/sudoers.d/zz-kubefoundry-app');
+    expect(entries[0].text()).toContain('chmod 0440 /etc/sudoers.d/zz-kubefactory-app');
+    expect(entries[0].text()).toContain('chown root:root /etc/sudoers.d/zz-kubefactory-app');
     expect(entries[0].text()).toContain('visudo -c');
     expect(entries[0].text()).toContain('#includedir /etc/sudoers.d');
     expect(entries[0].text()).toContain("sudo -n -k -H -u root -- /bin/bash -p -c '/usr/bin/id -u'");

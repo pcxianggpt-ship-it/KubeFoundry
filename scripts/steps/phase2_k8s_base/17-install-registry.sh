@@ -4,7 +4,7 @@
 # 脚本名称：17-install-registry.sh
 # 功能：安装镜像仓库
 # 执行机器：镜像仓库节点
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   REGISTRY_IP - 镜像仓库IP地址

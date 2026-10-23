@@ -1,4 +1,4 @@
-# KubeFoundry Web Wizard v0.1.0 开发计划
+# KubeFactory Web Wizard v0.1.0 开发计划
 
 ## 1. 计划目标
 
@@ -66,11 +66,11 @@ RBAC
 web/backend/
 web/backend/app.py
 web/backend/requirements.txt
-web/backend/kubefoundry/
-web/backend/kubefoundry/api/
-web/backend/kubefoundry/store/
-web/backend/kubefoundry/config/
-web/backend/kubefoundry/installer/
+web/backend/kubefactory/
+web/backend/kubefactory/api/
+web/backend/kubefactory/store/
+web/backend/kubefactory/config/
+web/backend/kubefactory/installer/
 data/
 logs/
 ```
@@ -88,7 +88,7 @@ logs/
 ```text
 可以用 python3 web/backend/app.py 启动服务。
 GET /api/health 返回 ok。
-可以创建 data/kubefoundry.db。
+可以创建 data/kubefactory.db。
 ```
 
 ### M2: SQLite Schema 和配置模型

@@ -13,11 +13,11 @@ if [ -n "${system_root}" ]; then
     system_root=${system_root%/}
 fi
 
-backup_dir="${system_root}/var/backups/kubefoundry/etcd"
-backup_script="${system_root}/usr/local/libexec/kubefoundry-etcd-backup.sh"
-service_unit="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.service"
-timer_unit="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.timer"
-marker='# Managed by KubeFoundry v0.3.2'
+backup_dir="${system_root}/var/backups/kubefactory/etcd"
+backup_script="${system_root}/usr/local/libexec/kubefactory-etcd-backup.sh"
+service_unit="${system_root}/etc/systemd/system/kubefactory-etcd-backup.service"
+timer_unit="${system_root}/etc/systemd/system/kubefactory-etcd-backup.timer"
+marker='# Managed by KubeFactory v0.3.2'
 
 command -v systemctl >/dev/null 2>&1 || error "验证工具不可用: systemctl"
 for target in "${backup_script}" "${service_unit}" "${timer_unit}"; do
@@ -28,21 +28,21 @@ done
 [ "$(stat -c '%a' "${service_unit}")" = 644 ] || error "etcd 备份 service 权限异常"
 [ "$(stat -c '%a' "${timer_unit}")" = 644 ] || error "etcd 备份 timer 权限异常"
 
-systemctl is-enabled --quiet kubefoundry-etcd-backup.timer \
+systemctl is-enabled --quiet kubefactory-etcd-backup.timer \
     || missing "etcd 备份 timer 未启用"
-systemctl is-active --quiet kubefoundry-etcd-backup.timer \
+systemctl is-active --quiet kubefactory-etcd-backup.timer \
     || missing "etcd 备份 timer 未运行"
-[ "$(systemctl show kubefoundry-etcd-backup.service --property Result --value 2>/dev/null)" = success ] \
+[ "$(systemctl show kubefactory-etcd-backup.service --property Result --value 2>/dev/null)" = success ] \
     || missing "etcd 备份 service 最近一次执行未成功"
 
 [ -d "${backup_dir}" ] && [ ! -L "${backup_dir}" ] || missing "etcd 备份目录不存在"
 [ "$(stat -c '%a' "${backup_dir}")" = 700 ] || error "etcd 备份目录权限异常"
 
 newest=$(find "${backup_dir}" -maxdepth 1 -type f \
-    -name 'kubefoundry-etcd-????????T??????Z.db' -printf '%T@ %f\n' 2>/dev/null \
+    -name 'kubefactory-etcd-????????T??????Z.db' -printf '%T@ %f\n' 2>/dev/null \
     | sort -nr | awk 'NR == 1 { print $2 }')
-[ -n "${newest}" ] || missing "未找到 KubeFoundry etcd 快照"
-[[ "${newest}" =~ ^kubefoundry-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] \
+[ -n "${newest}" ] || missing "未找到 KubeFactory etcd 快照"
+[[ "${newest}" =~ ^kubefactory-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] \
     || error "etcd 快照文件名不安全"
 snapshot="${backup_dir}/${newest}"
 [ -s "${snapshot}" ] && [ ! -L "${snapshot}" ] || missing "最新 etcd 快照为空或不安全"
@@ -66,7 +66,7 @@ revision=$(sed -n 's/.*"revision"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p
     || error "etcd 快照完整性状态无效"
 
 snapshot_count=$(find "${backup_dir}" -maxdepth 1 -type f \
-    -name 'kubefoundry-etcd-????????T??????Z.db' | wc -l)
+    -name 'kubefactory-etcd-????????T??????Z.db' | wc -l)
 [ "${snapshot_count}" -le 7 ] || error "etcd 快照超过保留数量"
 
 printf '[SUCCESS] etcd 备份 timer、最近执行和快照完整性验证通过 (revision=%s)\n' \

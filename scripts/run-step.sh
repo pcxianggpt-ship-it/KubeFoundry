@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：run-step.sh
 # 功能：在隔离临时目录中独立执行受信任的步骤或验证脚本
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -16,10 +16,10 @@ usage() {
       <绝对路径 runtime.env> [原脚本位置参数 ...]
 
 示例：
-  LOG_FILE=/var/log/kubefoundry/standalone.log \
+  LOG_FILE=/var/log/kubefactory/standalone.log \
     bash scripts/run-step.sh \
       scripts/steps/phase2_k8s_base/16-install-containerd.sh \
-      /etc/kubefoundry/runtime.env
+      /etc/kubefactory/runtime.env
 
 说明：
   - 入口要求 root；runtime.env 会被 source，请仅传入明确可信的普通文件。
@@ -49,7 +49,7 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 4
 fi
 
-LOG_FILE="${LOG_FILE:-/tmp/kubefoundry_install.log}"
+LOG_FILE="${LOG_FILE:-/tmp/kubefactory_install.log}"
 export LOG_FILE
 log_dir=$(dirname -- "${LOG_FILE}")
 mkdir -p -- "${log_dir}" || {
@@ -57,7 +57,7 @@ mkdir -p -- "${log_dir}" || {
     exit 1
 }
 source "${PROJECT_ROOT}/scripts/lib/logger.sh" || {
-    printf '%s\n' '无法加载 KubeFoundry 日志库' >&2
+    printf '%s\n' '无法加载 KubeFactory 日志库' >&2
     exit 1
 }
 
@@ -127,7 +127,7 @@ esac
 target_relative="${target_path#"${PROJECT_ROOT}/"}"
 log_info "开始独立执行步骤: ${target_relative}"
 
-run_dir=$(mktemp -d -- "/tmp/kubefoundry-run-step.XXXXXXXX") \
+run_dir=$(mktemp -d -- "/tmp/kubefactory-run-step.XXXXXXXX") \
     || fail '无法创建独立执行临时目录'
 
 cleanup() {

@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：test_environment_sysctl.sh
 # 功能：验证 DNS 兜底、sysctl 覆盖修复、幂等性及失败诊断
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 set -euo pipefail
@@ -25,7 +25,7 @@ cat > "${TEST_ROOT}/bin/sysctl" <<'MOCK'
 if [ "$1" = --system ]; then
     [ "${FAIL_LOAD:-0}" = 0 ] || exit 1
     awk -F= '/^net.ipv4.ip_forward[[:space:]]*=/ { gsub(/ /,"",$2); value=$2 } END { print value }' \
-        "${TEST_ROOT}/etc/sysctl.d/99-kubefoundry-k8s.conf" "${TEST_ROOT}/etc/sysctl.conf" > "${TEST_ROOT}/value"
+        "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/etc/sysctl.conf" > "${TEST_ROOT}/value"
 else
     [ "${FAIL_READ:-0}" = 0 ] || exit 1
     if [ "${WRONG_VALUE:-0}" = 1 ]; then echo 0
@@ -46,7 +46,7 @@ cmp "${TEST_ROOT}/expected-resolv" "${TEST_ROOT}/etc/resolv.conf"
 [ "$(cat "${TEST_ROOT}/value")" = 1 ]
 run_step
 cmp "${TEST_ROOT}/expected-resolv" "${TEST_ROOT}/etc/resolv.conf"
-[ "$(grep -Fc '# >>>KubeFoundry sysctl>>>' "${TEST_ROOT}/etc/sysctl.conf")" = 1 ]
+[ "$(grep -Fc '# >>>KubeFactory sysctl>>>' "${TEST_ROOT}/etc/sysctl.conf")" = 1 ]
 grep -Fxq 'net.ipv4.ip_forward=0' "${TEST_ROOT}/etc/sysctl.conf"
 # 已有 IPv4、IPv6 或缩进的 nameserver 时，内容及文件时间保持不变。
 for content in 'nameserver 10.0.0.2' $'\t nameserver\t2001:db8::53' $'nameserver 10.0.0.2\nnameserver 10.0.0.3'; do
@@ -103,7 +103,7 @@ done
 sed '/^require_safe_work_dir "${KF_K8S_HOME:-}"/,$d' \
     "${PROJECT_ROOT}/scripts/steps/reset/reset-kubernetes-node.sh" > "${TEST_ROOT}/reset-functions.sh"
 source "${TEST_ROOT}/reset-functions.sh"
-remove_managed_block "${TEST_ROOT}/etc/sysctl.conf" '# >>>KubeFoundry sysctl>>>' '# <<<KubeFoundry sysctl<<<'
+remove_managed_block "${TEST_ROOT}/etc/sysctl.conf" '# >>>KubeFactory sysctl>>>' '# <<<KubeFactory sysctl<<<'
 cmp "${TEST_ROOT}/original" "${TEST_ROOT}/etc/sysctl.conf"
 # 校验脚本读取错误返回 20，值错误返回 10。
 sed -e "s|/etc/|${TEST_ROOT}/etc/|g" -e "s|/proc/modules|${TEST_ROOT}/modules|g" \

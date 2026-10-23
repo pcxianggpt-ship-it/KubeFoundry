@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：test_external_registries.sh
 # 功能：验证外部仓库协议、TLS、幂等、冲突保护与受管清理
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.3
 #===============================================================================
 
@@ -112,7 +112,7 @@ rm -- "${certs_dir}/linked.example"
 RESET_SCRIPT="${PROJECT_ROOT}/scripts/steps/reset/reset-kubernetes-node.sh"
 log_error() { printf '%s\n' "$*" >&2; }
 source <(awk '/^require_safe_work_dir "\$\{KF_K8S_HOME:-\}"/{exit} {print}' "${RESET_SCRIPT}" \
-    | sed "s|/etc/containerd/|${TEST_ROOT}/|g; s|/var/lib/kubefoundry/managed-config|${KF_MANAGED_STATE_DIR}|g")
+    | sed "s|/etc/containerd/|${TEST_ROOT}/|g; s|/var/lib/kubefactory/managed-config|${KF_MANAGED_STATE_DIR}|g")
 KF_K8S_HOME="${TEST_ROOT}/work"
 preflight_replacement_manifest
 restore_replacement_manifest

@@ -1,6 +1,6 @@
-# KubeFoundry 接口文档
+# KubeFactory 接口文档
 
-本文档描述 KubeFoundry 一键安装工具的所有公共函数接口。
+本文档描述 KubeFactory 一键安装工具的所有公共函数接口。
 
 ---
 
@@ -1082,7 +1082,7 @@ fi
 | 变量名 | 类型 | 说明 |
 |--------|------|------|
 | `CONFIG_FILE` | string | 配置文件路径 |
-| `LOG_FILE` | string | 日志文件路径（默认：/tmp/kubefoundry_install.log） |
+| `LOG_FILE` | string | 日志文件路径（默认：/tmp/kubefactory_install.log） |
 | `SCRIPT_DIR` | string | 脚本目录路径 |
 
 ### B. 退出码

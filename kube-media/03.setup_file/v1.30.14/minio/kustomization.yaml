@@ -6,7 +6,7 @@ resources:
 generatorOptions:
   disableNameSuffixHash: true
   labels:
-    app.kubernetes.io/managed-by: kubefoundry
+    app.kubernetes.io/managed-by: kubefactory
 secretGenerator:
   - name: kubemate-minio-env
     files:

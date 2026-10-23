@@ -16,7 +16,7 @@ run() {
 repo_config="${KF_YUM_HTTP_REPO_CONFIG:-/etc/yum.repos.d/k8s-http.repo}"
 primary_hostname="${PRIMARY_CONTROL_HOSTNAME:-k8sc1}"
 [ -r "${repo_config}" ] || missing "Kubernetes HTTP Repo 未配置"
-grep -qF '# Managed by KubeFoundry v0.3.2' "${repo_config}" || missing "Kubernetes HTTP Repo 不是 KubeFoundry 受管配置"
+grep -qF '# Managed by KubeFactory v0.3.2' "${repo_config}" || missing "Kubernetes HTTP Repo 不是 KubeFactory 受管配置"
 grep -Eq '^enabled[[:space:]]*=[[:space:]]*1' "${repo_config}" || missing "Kubernetes HTTP Repo 未启用"
 grep -qF "baseurl=http://${primary_hostname}/repo" "${repo_config}" || missing "Kubernetes HTTP Repo 地址不匹配"
 run curl --fail --silent --show-error --max-time 10 --output /dev/null "http://${primary_hostname}/repo/repodata/repomd.xml" || missing "远程访问 Kubernetes YUM 仓库未返回 HTTP 200"

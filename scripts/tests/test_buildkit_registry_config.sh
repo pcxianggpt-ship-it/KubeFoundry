@@ -61,7 +61,7 @@ source <(awk '/^require_safe_work_dir "\$\{KF_K8S_HOME:-\}"/{exit} {print}' "${R
 unmanaged_config="${TEST_ROOT}/unmanaged-buildkitd.toml"
 managed_config="${TEST_ROOT}/managed-buildkitd.toml"
 printf '%s\n' '# user-owned BuildKit config' > "${unmanaged_config}"
-printf '%s\n' '# Managed by KubeFoundry v0.3.2' > "${managed_config}"
+printf '%s\n' '# Managed by KubeFactory v0.3.2' > "${managed_config}"
 assert_no_managed_file "${unmanaged_config}"
 if (assert_no_managed_file "${managed_config}"); then
     printf '[FAIL] 重置验证错误接受受管 BuildKit 配置\n' >&2

@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：ssh.sh
 # 功能：SSH/SCP 操作函数库
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -17,7 +17,7 @@ _SSH_PORT=$(config_get '.ssh.port' '22' 2>/dev/null)
 _SSH_KEY=$(config_get '.ssh.key_path' '~/.ssh/id_rsa' 2>/dev/null)
 _SSH_TIMEOUT=$(config_get '.ssh.timeout' '30' 2>/dev/null)
 _SSH_CONTROL_PERSIST=$(config_get '.ssh.control_persist' '300' 2>/dev/null)
-_SSH_CONTROL_DIR="${TMPDIR:-/tmp}/kubefoundry-ssh-${USER:-$(id -u 2>/dev/null || echo user)}"
+_SSH_CONTROL_DIR="${TMPDIR:-/tmp}/kubefactory-ssh-${USER:-$(id -u 2>/dev/null || echo user)}"
 
 #===============================================================================
 # 函数：_ensure_ssh_control_dir()

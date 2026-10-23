@@ -14,8 +14,8 @@
 
 **Create:**
 
-- `web/backend/kubefoundry/security/credentials.py`：主密钥生成、权限校验、密码加解密、敏感信息脱敏。
-- `web/backend/kubefoundry/installer/node_test.py`：`node_test` 后台任务、SSH 密钥初始化、并行节点测试、OS/架构识别和同构校验。
+- `web/backend/kubefactory/security/credentials.py`：主密钥生成、权限校验、密码加解密、敏感信息脱敏。
+- `web/backend/kubefactory/installer/node_test.py`：`node_test` 后台任务、SSH 密钥初始化、并行节点测试、OS/架构识别和同构校验。
 - `web/backend/tests/test_credentials.py`：密码加密和权限测试。
 - `web/backend/tests/test_node_login_api.py`：节点密码、草稿、复制、`install_mode` 删除和任务门禁 API 测试。
 - `web/backend/tests/test_node_test.py`：节点测试执行器的命令构造、结果解析、状态回写测试。
@@ -23,14 +23,14 @@
 **Modify:**
 
 - `web/backend/requirements.txt`：增加 `cryptography`。
-- `web/backend/kubefoundry/store/db.py`：迁移 `clusters.install_mode` 删除，新增 nodes 和 clusters 测试状态字段。
-- `web/backend/kubefoundry/store/repository.py`：节点密码密文、草稿状态、配置版本、复制节点、节点测试状态和集群测试状态持久化。
-- `web/backend/kubefoundry/api/routes.py`：调整集群/节点 API、增加复制节点和测试全部节点接口、返回脱敏字段。
-- `web/backend/kubefoundry/config/context.py`：如存在对 `install_mode`、OS、arch 输入的依赖，改为从节点测试字段和固定离线语义读取。
-- `web/backend/kubefoundry/installer/context.py`：上下文不包含 `install_mode`，SSH 固定使用集群密钥、root、22，YAML 不输出密码。
-- `web/backend/kubefoundry/installer/precheck.py`：启动前校验节点测试状态；预检查时重新识别 OS/架构并在环境变化时标记 stale。
-- `web/backend/kubefoundry/installer/runner.py`：安装启动前校验节点测试状态，阻止 node_test 并发冲突。
-- `web/backend/kubefoundry/installer/ssh.py`：确保执行器从 context 的集群密钥、root、22 构造 SSH/SCP。
+- `web/backend/kubefactory/store/db.py`：迁移 `clusters.install_mode` 删除，新增 nodes 和 clusters 测试状态字段。
+- `web/backend/kubefactory/store/repository.py`：节点密码密文、草稿状态、配置版本、复制节点、节点测试状态和集群测试状态持久化。
+- `web/backend/kubefactory/api/routes.py`：调整集群/节点 API、增加复制节点和测试全部节点接口、返回脱敏字段。
+- `web/backend/kubefactory/config/context.py`：如存在对 `install_mode`、OS、arch 输入的依赖，改为从节点测试字段和固定离线语义读取。
+- `web/backend/kubefactory/installer/context.py`：上下文不包含 `install_mode`，SSH 固定使用集群密钥、root、22，YAML 不输出密码。
+- `web/backend/kubefactory/installer/precheck.py`：启动前校验节点测试状态；预检查时重新识别 OS/架构并在环境变化时标记 stale。
+- `web/backend/kubefactory/installer/runner.py`：安装启动前校验节点测试状态，阻止 node_test 并发冲突。
+- `web/backend/kubefactory/installer/ssh.py`：确保执行器从 context 的集群密钥、root、22 构造 SSH/SCP。
 - `web/frontend/src/api/client.js`：增加复制节点、测试全部节点 API。
 - `web/frontend/src/App.vue`：删除安装模式和独立 SSH 步骤，节点页增加密码、草稿、复制、只读 OS/架构、测试全部节点和门禁提示。
 - `web/frontend/src/App.test.js`、`web/frontend/src/api/client.test.js`：覆盖前端删除字段、节点复制、测试全部节点入口和禁用状态。
@@ -42,8 +42,8 @@
 
 **Files:**
 
-- Modify: `web/backend/kubefoundry/store/db.py`
-- Modify: `web/backend/kubefoundry/store/repository.py`
+- Modify: `web/backend/kubefactory/store/db.py`
+- Modify: `web/backend/kubefactory/store/repository.py`
 - Test: `web/backend/tests/test_node_login_api.py`
 
 - [ ] **Step 1: 写失败测试，证明 `install_mode` 已删除且节点响应脱敏**
@@ -98,7 +98,7 @@ Expected: FAIL，原因包括 `install_mode` 仍存在、`password` 未实现或
 
 - [ ] **Step 3: 实现 schema 迁移**
 
-在 `web/backend/kubefoundry/store/db.py`：
+在 `web/backend/kubefactory/store/db.py`：
 
 - 将 `SCHEMA_VERSION` 提升到 `0.1.2`。
 - 从 `CREATE TABLE clusters` 删除 `install_mode`。
@@ -131,7 +131,7 @@ node_test_config_version INTEGER
 
 - [ ] **Step 4: 实现 repository 公共响应模型**
 
-在 `web/backend/kubefoundry/store/repository.py`：
+在 `web/backend/kubefactory/store/repository.py`：
 
 - `create_cluster` 和 `update_cluster` 的 allowed 字段删除 `install_mode`。
 - 新增 `_public_cluster(row)`：删除 `install_mode`。
@@ -149,7 +149,7 @@ Expected: PASS。
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/kubefoundry/store/db.py web/backend/kubefoundry/store/repository.py web/backend/tests/test_node_login_api.py
+git add web/backend/kubefactory/store/db.py web/backend/kubefactory/store/repository.py web/backend/tests/test_node_login_api.py
 git commit -m "实现节点登录字段与安装模式迁移"
 ```
 
@@ -159,10 +159,10 @@ git commit -m "实现节点登录字段与安装模式迁移"
 
 **Files:**
 
-- Create: `web/backend/kubefoundry/security/credentials.py`
+- Create: `web/backend/kubefactory/security/credentials.py`
 - Modify: `web/backend/requirements.txt`
-- Modify: `web/backend/kubefoundry/store/repository.py`
-- Modify: `web/backend/kubefoundry/api/routes.py`
+- Modify: `web/backend/kubefactory/store/repository.py`
+- Modify: `web/backend/kubefactory/api/routes.py`
 - Test: `web/backend/tests/test_credentials.py`
 - Test: `web/backend/tests/test_node_login_api.py`
 
@@ -173,7 +173,7 @@ git commit -m "实现节点登录字段与安装模式迁移"
 ```python
 def test_encrypt_password_is_not_plaintext(tmp_path, monkeypatch):
     monkeypatch.setenv("KF_DATA_DIR", str(tmp_path))
-    from kubefoundry.security.credentials import decrypt_text, encrypt_text
+    from kubefactory.security.credentials import decrypt_text, encrypt_text
 
     token = encrypt_text("Secret123!")
     assert token != "Secret123!"
@@ -229,11 +229,11 @@ Expected: FAIL，原因是加密模块和复制 API 尚不存在。
 cryptography>=42.0.0
 ```
 
-创建 `web/backend/kubefoundry/security/credentials.py`，提供：
+创建 `web/backend/kubefactory/security/credentials.py`，提供：
 
 ```python
 from cryptography.fernet import Fernet
-from kubefoundry.store.db import data_dir
+from kubefactory.store.db import data_dir
 ```
 
 函数：
@@ -276,7 +276,7 @@ Expected: PASS。
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/requirements.txt web/backend/kubefoundry/security/credentials.py web/backend/kubefoundry/store/repository.py web/backend/kubefoundry/api/routes.py web/backend/tests/test_credentials.py web/backend/tests/test_node_login_api.py
+git add web/backend/requirements.txt web/backend/kubefactory/security/credentials.py web/backend/kubefactory/store/repository.py web/backend/kubefactory/api/routes.py web/backend/tests/test_credentials.py web/backend/tests/test_node_login_api.py
 git commit -m "实现节点密码加密与复制草稿"
 ```
 
@@ -286,10 +286,10 @@ git commit -m "实现节点密码加密与复制草稿"
 
 **Files:**
 
-- Create: `web/backend/kubefoundry/installer/node_test.py`
-- Modify: `web/backend/kubefoundry/store/repository.py`
-- Modify: `web/backend/kubefoundry/api/routes.py`
-- Modify: `web/backend/kubefoundry/installer/ssh.py`
+- Create: `web/backend/kubefactory/installer/node_test.py`
+- Modify: `web/backend/kubefactory/store/repository.py`
+- Modify: `web/backend/kubefactory/api/routes.py`
+- Modify: `web/backend/kubefactory/installer/ssh.py`
 - Test: `web/backend/tests/test_node_test.py`
 - Test: `web/backend/tests/test_node_login_api.py`
 
@@ -299,7 +299,7 @@ git commit -m "实现节点密码加密与复制草稿"
 
 ```python
 def test_normalize_arch():
-    from kubefoundry.installer.node_test import normalize_arch
+    from kubefactory.installer.node_test import normalize_arch
 
     assert normalize_arch("x86_64") == "amd64"
     assert normalize_arch("aarch64") == "arm64"
@@ -307,7 +307,7 @@ def test_normalize_arch():
 
 
 def test_parse_os_release():
-    from kubefoundry.installer.node_test import parse_os_release
+    from kubefactory.installer.node_test import parse_os_release
 
     info = parse_os_release('ID="kylin"\nNAME="Kylin Linux"\nVERSION_ID="V10"\n')
     assert info["os_type"] == "kylin"
@@ -391,7 +391,7 @@ Expected: PASS。
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/kubefoundry/installer/node_test.py web/backend/kubefoundry/store/repository.py web/backend/kubefoundry/api/routes.py web/backend/kubefoundry/installer/ssh.py web/backend/tests/test_node_test.py web/backend/tests/test_node_login_api.py
+git add web/backend/kubefactory/installer/node_test.py web/backend/kubefactory/store/repository.py web/backend/kubefactory/api/routes.py web/backend/kubefactory/installer/ssh.py web/backend/tests/test_node_test.py web/backend/tests/test_node_login_api.py
 git commit -m "实现节点连通性测试任务"
 ```
 
@@ -401,10 +401,10 @@ git commit -m "实现节点连通性测试任务"
 
 **Files:**
 
-- Modify: `web/backend/kubefoundry/installer/context.py`
-- Modify: `web/backend/kubefoundry/installer/precheck.py`
-- Modify: `web/backend/kubefoundry/installer/runner.py`
-- Modify: `web/backend/kubefoundry/installer/validator.py`
+- Modify: `web/backend/kubefactory/installer/context.py`
+- Modify: `web/backend/kubefactory/installer/precheck.py`
+- Modify: `web/backend/kubefactory/installer/runner.py`
+- Modify: `web/backend/kubefactory/installer/validator.py`
 - Test: `web/backend/tests/test_cluster_health.py`
 - Test: `web/backend/tests/test_api.py`
 - Test: `web/backend/tests/test_node_login_api.py`
@@ -494,7 +494,7 @@ Expected: PASS。
 - [ ] **Step 7: 提交**
 
 ```bash
-git add web/backend/kubefoundry/installer/context.py web/backend/kubefoundry/installer/precheck.py web/backend/kubefoundry/installer/runner.py web/backend/kubefoundry/installer/validator.py web/backend/tests/test_cluster_health.py web/backend/tests/test_api.py web/backend/tests/test_node_login_api.py
+git add web/backend/kubefactory/installer/context.py web/backend/kubefactory/installer/precheck.py web/backend/kubefactory/installer/runner.py web/backend/kubefactory/installer/validator.py web/backend/tests/test_cluster_health.py web/backend/tests/test_api.py web/backend/tests/test_node_login_api.py
 git commit -m "增加节点测试门禁与固定离线上下文"
 ```
 

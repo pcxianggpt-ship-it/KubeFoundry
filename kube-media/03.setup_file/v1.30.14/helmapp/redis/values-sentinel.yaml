@@ -9,8 +9,8 @@ global:
 fullnameOverride: redis
 
 commonLabels:
-  app.kubernetes.io/managed-by: kubefoundry
-  kubefoundry.io/component-group: redis_sentinel
+  app.kubernetes.io/managed-by: kubefactory
+  kubefactory.io/component-group: redis_sentinel
 
 architecture: replication
 

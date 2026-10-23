@@ -1,4 +1,4 @@
-# KubeFoundry Web Wizard v0.1.0 Release Implementation Plan
+# KubeFactory Web Wizard v0.1.0 Release Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -29,7 +29,7 @@
 - `web/backend/tests/test_job_lifecycle.py`：任务互斥、服务重启恢复测试。
 - `web/backend/tests/test_runner.py`：安装编排器串行、并行、资源、产物和失败路径测试。
 - `web/backend/tests/test_cluster_health.py`：安装后综合健康检查测试。
-- `web/backend/kubefoundry/installer/health.py`：集群节点、系统 Pod、Flannel 和 API Server 健康检查。
+- `web/backend/kubefactory/installer/health.py`：集群节点、系统 Pod、Flannel 和 API Server 健康检查。
 - `web/frontend/src/api/client.test.js`：前端 API 客户端测试。
 - `web/frontend/src/App.test.js`：向导关键流程组件测试。
 - `web/frontend/vitest.config.js`：Vitest + jsdom 配置。
@@ -40,10 +40,10 @@
 
 ### 修改文件
 
-- `web/backend/kubefoundry/store/repository.py`：活动任务查询和中断任务恢复。
-- `web/backend/kubefoundry/api/routes.py`：启动恢复、重复安装返回 409。
-- `web/backend/kubefoundry/installer/runner.py`：可测试依赖边界和最终健康检查。
-- `web/backend/kubefoundry/installer/plan.py`：增加最终健康检查内置步骤。
+- `web/backend/kubefactory/store/repository.py`：活动任务查询和中断任务恢复。
+- `web/backend/kubefactory/api/routes.py`：启动恢复、重复安装返回 409。
+- `web/backend/kubefactory/installer/runner.py`：可测试依赖边界和最终健康检查。
+- `web/backend/kubefactory/installer/plan.py`：增加最终健康检查内置步骤。
 - `web/frontend/package.json`、`web/frontend/package-lock.json`：增加测试命令和依赖。
 - `web/frontend/vite.config.js`：固定跨平台 root/build 路径。
 - `web/frontend/src/App.vue`：隐藏尚未执行的 Phase 3 组件，改善重复安装提示。
@@ -58,8 +58,8 @@
 **Files:**
 
 - Create: `web/backend/tests/test_job_lifecycle.py`
-- Modify: `web/backend/kubefoundry/store/repository.py`
-- Modify: `web/backend/kubefoundry/api/routes.py`
+- Modify: `web/backend/kubefactory/store/repository.py`
+- Modify: `web/backend/kubefactory/api/routes.py`
 
 - [ ] **Step 1: 写重复安装与遗留任务恢复的失败测试**
 
@@ -69,16 +69,16 @@ import shutil
 import tempfile
 import unittest
 
-from kubefoundry.api.routes import create_app
-from kubefoundry.store.db import init_db
-from kubefoundry.store.repository import Repository
+from kubefactory.api.routes import create_app
+from kubefactory.store.db import init_db
+from kubefactory.store.repository import Repository
 
 
 class JobLifecycleTestCase(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp(prefix="kf-lifecycle-")
         os.environ["KF_DATA_DIR"] = self.temp_dir
-        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefoundry.db")
+        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefactory.db")
         init_db()
 
     def tearDown(self):
@@ -190,7 +190,7 @@ Expected: 全部 PASS，重复安装请求返回 409，已有任务 ID 可供前
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/tests/test_job_lifecycle.py web/backend/kubefoundry/store/db.py web/backend/kubefoundry/store/repository.py web/backend/kubefoundry/api/routes.py
+git add web/backend/tests/test_job_lifecycle.py web/backend/kubefactory/store/db.py web/backend/kubefactory/store/repository.py web/backend/kubefactory/api/routes.py
 git commit -m "fix(web): guard install job lifecycle"
 ```
 
@@ -199,7 +199,7 @@ git commit -m "fix(web): guard install job lifecycle"
 **Files:**
 
 - Create: `web/backend/tests/test_runner.py`
-- Modify: `web/backend/kubefoundry/installer/runner.py`
+- Modify: `web/backend/kubefactory/installer/runner.py`
 
 - [ ] **Step 1: 写串行、并行、失败中止和产物传递测试**
 
@@ -211,14 +211,14 @@ def test_failed_step_stops_following_steps(self):
         self.step("first", mode="serial"),
         self.step("second", mode="serial"),
     ]
-    with patch("kubefoundry.installer.runner._run_step", side_effect=[False]) as run_step:
+    with patch("kubefactory.installer.runner._run_step", side_effect=[False]) as run_step:
         runner._run_install_job(self.job_id, self.context, plan)
     self.assertEqual(1, run_step.call_count)
     self.assertEqual("failed", self.repo.get_job(self.job_id)["status"])
 
 def test_parallel_step_runs_once_per_target(self):
     step = self.step("parallel", mode="parallel", max_workers=2)
-    with patch("kubefoundry.installer.runner._run_step_on_node", return_value=True) as run_node:
+    with patch("kubefactory.installer.runner._run_step_on_node", return_value=True) as run_node:
         self.assertTrue(runner._run_step(
             self.job_id, self.context, step, self.log_dir, {}
         ))
@@ -226,7 +226,7 @@ def test_parallel_step_runs_once_per_target(self):
 
 def test_join_artifact_is_collected_and_reused(self):
     artifacts = {}
-    with patch("kubefoundry.installer.runner.run_ssh", return_value=(0, "kubeadm join ...\n", "")):
+    with patch("kubefactory.installer.runner.run_ssh", return_value=(0, "kubeadm join ...\n", "")):
         runner._collect_step_outputs(
             self.job_id,
             self.context,
@@ -286,7 +286,7 @@ Run:
 cd web/backend
 python -m unittest tests.test_runner -v
 python -m unittest discover -s tests -v
-python -m compileall -q kubefoundry tests
+python -m compileall -q kubefactory tests
 ```
 
 Expected: 全部 PASS，`compileall` 无输出并返回 0。
@@ -294,7 +294,7 @@ Expected: 全部 PASS，`compileall` 无输出并返回 0。
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/tests/test_runner.py web/backend/kubefoundry/installer/runner.py
+git add web/backend/tests/test_runner.py web/backend/kubefactory/installer/runner.py
 git commit -m "test(installer): cover runner execution chain"
 ```
 
@@ -303,14 +303,14 @@ git commit -m "test(installer): cover runner execution chain"
 **Files:**
 
 - Create: `web/backend/tests/test_cluster_health.py`
-- Create: `web/backend/kubefoundry/installer/health.py`
-- Modify: `web/backend/kubefoundry/installer/plan.py`
-- Modify: `web/backend/kubefoundry/installer/runner.py`
+- Create: `web/backend/kubefactory/installer/health.py`
+- Modify: `web/backend/kubefactory/installer/plan.py`
+- Modify: `web/backend/kubefactory/installer/runner.py`
 
 - [ ] **Step 1: 写健康检查解析测试**
 
 ```python
-from kubefoundry.installer.health import evaluate_cluster_health
+from kubefactory.installer.health import evaluate_cluster_health
 
 
 def test_healthy_cluster_passes(self):
@@ -344,7 +344,7 @@ cd web/backend
 python -m unittest tests.test_cluster_health -v
 ```
 
-Expected: FAIL，`kubefoundry.installer.health` 不存在。
+Expected: FAIL，`kubefactory.installer.health` 不存在。
 
 - [ ] **Step 3: 实现纯解析函数和远程检查命令**
 
@@ -410,7 +410,7 @@ Expected: 全部 PASS。
 - [ ] **Step 6: 提交**
 
 ```bash
-git add web/backend/tests/test_cluster_health.py web/backend/tests/test_api.py web/backend/kubefoundry/installer/health.py web/backend/kubefoundry/installer/plan.py web/backend/kubefoundry/installer/runner.py
+git add web/backend/tests/test_cluster_health.py web/backend/tests/test_api.py web/backend/kubefactory/installer/health.py web/backend/kubefactory/installer/plan.py web/backend/kubefactory/installer/runner.py
 git commit -m "feat(installer): verify final cluster health"
 ```
 
@@ -822,7 +822,7 @@ jobs:
       - run: pip install -r web/backend/requirements.txt
       - run: python -m unittest discover -s tests -v
         working-directory: web/backend
-      - run: python -m compileall -q kubefoundry tests
+      - run: python -m compileall -q kubefactory tests
         working-directory: web/backend
 
   frontend:
@@ -855,7 +855,7 @@ jobs:
 Run:
 
 ```bash
-cd web/backend && python -m unittest discover -s tests -v && python -m compileall -q kubefoundry tests
+cd web/backend && python -m unittest discover -s tests -v && python -m compileall -q kubefactory tests
 cd ../../web/frontend && npm ci && npm test && npm run build
 cd ../.. && find scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 bash scripts/ci/check-lf.sh
@@ -1025,7 +1025,7 @@ Run:
 ```bash
 cd web/backend
 python -m unittest discover -s tests -v
-python -m compileall -q kubefoundry tests
+python -m compileall -q kubefactory tests
 cd ../frontend
 npm ci
 npm test

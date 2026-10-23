@@ -17,17 +17,17 @@
 已部署节点可使用以下覆盖配置修复，并执行一次完整备份验证：
 
 ```bash
-mkdir -p /etc/systemd/system/kubefoundry-etcd-backup.service.d
+mkdir -p /etc/systemd/system/kubefactory-etcd-backup.service.d
 
-cat > /etc/systemd/system/kubefoundry-etcd-backup.service.d/protect-home.conf <<'EOF'
+cat > /etc/systemd/system/kubefactory-etcd-backup.service.d/protect-home.conf <<'EOF'
 [Service]
 ProtectHome=read-only
 EOF
 
 systemctl daemon-reload
-systemctl start kubefoundry-etcd-backup.service
-systemctl show kubefoundry-etcd-backup.service -p ProtectHome -p Result
-journalctl -u kubefoundry-etcd-backup.service -n 40 --no-pager
+systemctl start kubefactory-etcd-backup.service
+systemctl show kubefactory-etcd-backup.service -p ProtectHome -p Result
+journalctl -u kubefactory-etcd-backup.service -n 40 --no-pager
 ```
 
 ## 3. 验证与边界

@@ -1,8 +1,8 @@
-# KubeFoundry 脚本说明文档
+# KubeFactory 脚本说明文档
 
 ## Description
 
-本文档是 KubeFoundry 项目的核心参考文档，详细说明了 Kubernetes 自动化部署过程中所有 33 个步骤脚本的功能、执行位置、依赖关系和参数需求。
+本文档是 KubeFactory 项目的核心参考文档，详细说明了 Kubernetes 自动化部署过程中所有 33 个步骤脚本的功能、执行位置、依赖关系和参数需求。
 
 **文档用途：**
 - 快速查找每个脚本的功能和作用
@@ -35,7 +35,7 @@
 - **生成时间：** 2026-03-26
 - **更新时间：** 2026-03-27
 - **脚本总数：** 33个
-- **项目路径：** `D:\code\KubeFoundry`
+- **项目路径：** `D:\code\KubeFactory`
 - **相关文档：** [cmdlist.md](./cmdlist.md) - 原始命令清单<br>**重要：** [api.md](./api.md) - 批量执行函数接口定义
 
 ---
@@ -752,4 +752,4 @@ exec_remote_script "k8sc1" "scripts/steps/script.sh" \
 **文档版本**: 1.1.0
 **生成日期**: 2026-03-26
 **更新日期**: 2026-03-27
-**维护团队**: KubeFoundry Team
+**维护团队**: KubeFactory Team

@@ -48,7 +48,7 @@
                 <h3>{{ group.name }}</h3>
                 <el-tag size="small" :type="statusType(group.status)">{{ statusLabel(group.status) }}</el-tag>
               </div>
-              <p>{{ group.components.map(componentLabel).join('、') }}</p>
+              <p>{{ group.components.map(component => componentLabel(component, group.component_versions?.[component])).join('、') }}</p>
               <small v-if="!group.available">脚本待完善，当前版本不可安装。</small>
             </div>
             <el-switch
@@ -374,12 +374,15 @@ function statusType(status) {
   return { installed: 'success', installing: 'warning', uninstalling: 'warning', reinstalling: 'warning', failed: 'danger' }[status] || 'info';
 }
 
-function componentLabel(component) {
-  return {
+function componentLabel(component, version) {
+  const name = {
     nfs_exports: 'NFS exports', nfs_provisioner: 'NFS Provisioner', worker_mount: 'Worker 挂载',
     kubemate_ui: 'Kubemate UI', metrics_server: 'Metrics Server', redis_sentinel: 'Redis Sentinel',
     openebs: 'OpenEBS', minio: 'MinIO', loki: 'Loki', alloy: 'Alloy', traefik: 'Traefik', prometheus: 'Prometheus'
   }[component] || component;
+  if (['nfs_exports', 'worker_mount'].includes(component)) return name;
+  if (!version) return `${name}（版本待确认）`;
+  return `${name} ${/^v?\d/.test(version) ? `v${version.replace(/^v/, '')}` : version}`;
 }
 
 function isIpv4(value) {

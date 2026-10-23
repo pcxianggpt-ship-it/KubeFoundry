@@ -4,7 +4,7 @@
 # 脚本名称：16-install-containerd.sh
 # 功能：安装containerd
 # 执行机器：所有节点执行
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.1.0
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   ARCH        - 系统架构（amd64/arm64）
@@ -119,7 +119,7 @@ for buildkit_unit in buildkit.service buildkit.socket; do
 done
 
 printf '%s\n' \
-    '# Managed by KubeFoundry v0.3.2' \
+    '# Managed by KubeFactory v0.3.2' \
     "[registry.\"${REGISTRY_IP}:${registry_port}\"]" \
     '  http = true' \
     '  insecure = true' > "${buildkit_config}"
@@ -145,13 +145,13 @@ write_registry_hosts() {
     local target="$1" server="$2" temporary
     if [ "$(readlink -m -- "$(dirname "${target}")")" != "$(dirname "${target}")" ] \
         || ! kf_require_owned_or_absent "${target}"; then
-        log_error "Registry 配置已存在且不属于 KubeFoundry: ${target}"
+        log_error "Registry 配置已存在且不属于 KubeFactory: ${target}"
         return 1
     fi
     mkdir -p -- "$(dirname "${target}")"
     temporary="${target}.tmp.$$"
     cat > "${temporary}" <<EOF
-# Managed by KubeFoundry v0.3.2
+# Managed by KubeFactory v0.3.2
 server = "http://${server}"
 
 [host."http://${server}"]

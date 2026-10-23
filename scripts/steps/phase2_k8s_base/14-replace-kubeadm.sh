@@ -4,7 +4,7 @@
 # 脚本名称：14-replace-kubeadm.sh
 # 功能：替换kubeadm为支持100年证书版本
 # 执行机器：仅在k8sc1上执行
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   INSTALL_MEDIA - 安装介质包根目录

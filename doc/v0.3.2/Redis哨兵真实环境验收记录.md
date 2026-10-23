@@ -15,7 +15,7 @@
 | 验收项 | 结果 | 证据 |
 | --- | --- | --- |
 | Web 组件补装 | 通过 | 任务 80，10:10:40 开始，10:15:03 成功；步骤 263、264 验证跳过，步骤 265 成功且退出码 0 |
-| 工作负载与存储 | 通过 | `kubefoundry-redis-node-0/1/2` 全部 2/2 Running；3 个 PVC 全部 Bound，StorageClass 为 nfs-storage，各 8Gi |
+| 工作负载与存储 | 通过 | `kubefactory-redis-node-0/1/2` 全部 2/2 Running；3 个 PVC 全部 Bound，StorageClass 为 nfs-storage，各 8Gi |
 | 版本与初始读写 | 通过 | redis-server 输出 v=8.10.1；SET 返回 OK，GET 返回写入值，DEL 返回 1 |
 | 删除主 Pod 故障演练 | 通过 | `scripts/acceptance/redis-sentinel-failover.sh` 退出码 0；master 从 node-0 切换为 node-2；演练前数据仍可读取 |
 | 切换后新读写 | 通过 | 新 master node-2 上 SET 返回 OK，GET 返回 v032-after，DEL 返回 1 |

@@ -18,8 +18,8 @@ if [ "${KF_NFS_EXPORTS_MODE:-}" = "managed" ] && [ "${KF_NODE_IP:-}" = "${KF_NFS
     exit 0
 fi
 
-managed_marker_begin="# >>>KubeFoundry NFS fstab>>>"
-managed_marker_end="# <<<KubeFoundry NFS fstab<<<"
+managed_marker_begin="# >>>KubeFactory NFS fstab>>>"
+managed_marker_end="# <<<KubeFactory NFS fstab<<<"
 fstab_entry="${KF_NFS_SERVER}:${KF_NFS_SHARE_PATH} ${KF_NFS_WORKER_MOUNT_PATH} nfs defaults,_netdev 0 0"
 fstab_file="${KF_NFS_FSTAB_FILE:-/etc/fstab}"
 

@@ -4,7 +4,7 @@ metadata:
   name: kubemate-minio
   namespace: kubemate-system
   labels:
-    app.kubernetes.io/managed-by: kubefoundry
+    app.kubernetes.io/managed-by: kubefactory
 spec:
   configuration:
     name: kubemate-minio-env
@@ -31,7 +31,7 @@ spec:
           cpu: "2"
           memory: 4Gi
       nodeSelector:
-        kubefoundry.io/minio: "true"
+        kubefactory.io/minio: "true"
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -44,7 +44,7 @@ spec:
         kind: persistentvolumeclaims
         metadata:
           labels:
-            app.kubernetes.io/managed-by: kubefoundry
+            app.kubernetes.io/managed-by: kubefactory
         spec:
           accessModes:
             - ReadWriteOnce

@@ -2,12 +2,21 @@
 
 #===============================================================================
 # 脚本名称：managed_config.sh
-# 功能：管理 KubeFoundry 标记块和需整体替换的系统配置
-# 作者：KubeFoundry Team
+# 功能：管理 KubeFactory 标记块和需整体替换的系统配置
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
-KF_MANAGED_STATE_DIR="${KF_MANAGED_STATE_DIR:-/var/lib/kubefoundry/managed-config}"
+KF_MANAGED_STATE_DIR="${KF_MANAGED_STATE_DIR:-/var/lib/kubefactory/managed-config}"
+# 沿用旧清单及原始文件基线，避免改名后把已受管文件当成首次安装。
+if [ "${KF_MANAGED_STATE_DIR}" = /var/lib/kubefactory/managed-config ] \
+    && { [ -e /var/lib/kubefoundry/managed-config ] || [ -L /var/lib/kubefoundry/managed-config ]; }; then
+    if [ -e "${KF_MANAGED_STATE_DIR}" ] || [ -L "${KF_MANAGED_STATE_DIR}" ]; then
+        printf '[ERROR] 新旧受管配置目录同时存在，请先核对原始基线\n' >&2
+        return 1
+    fi
+    KF_MANAGED_STATE_DIR=/var/lib/kubefoundry/managed-config
+fi
 KF_MANAGED_MANIFEST="${KF_MANAGED_STATE_DIR}/manifest.tsv"
 
 _kf_validate_text() {
@@ -32,11 +41,13 @@ kf_sha256() {
 }
 
 kf_require_owned_or_absent() {
-    local target="$1" marker="${2:-# Managed by KubeFoundry v0.3.2}"
+    local target="$1" marker="${2:-# Managed by KubeFactory v0.3.2}"
     _kf_validate_target "${target}" || return 1
     [ ! -e "${target}" ] && return 0
     [ -f "${target}" ] || return 1
-    [ "$(head -n 1 "${target}")" = "${marker}" ]
+    local actual
+    actual="$(head -n 1 "${target}")"
+    [ "${actual}" = "${marker}" ] || [ "${actual}" = "${marker//KubeFactory/KubeFoundry}" ]
 }
 
 kf_prepare_state_directory() {
@@ -131,7 +142,7 @@ kf_install_replacement() {
     kf_prepare_replacement "${target}" "${key}" "${expected}" || return 1
     directory="$(dirname "${target}")"
     mkdir -p "${directory}"
-    temporary="${directory}/.kubefoundry-${key}.$$"
+    temporary="${directory}/.kubefactory-${key}.$$"
     install -m "${mode}" "${source}" "${temporary}" || return 1
     mv -f "${temporary}" "${target}" || { rm -f "${temporary}"; return 1; }
     kf_record_managed_checksum "${target}" "${key}"
@@ -139,7 +150,7 @@ kf_install_replacement() {
 
 kf_replace_managed_block() {
     local target="$1" begin="$2" end="$3" content="$4"
-    local begin_count end_count directory temporary mode owner group
+    local directory temporary mode owner group
     _kf_validate_target "${target}" || return 1
     [ -f "${content}" ] && [ ! -L "${content}" ] || return 1
     _kf_validate_text "${begin}" && _kf_validate_text "${end}" || return 1
@@ -147,16 +158,14 @@ kf_replace_managed_block() {
     mkdir -p "${directory}"
     [ -e "${target}" ] || : > "${target}"
     [ -f "${target}" ] || return 1
-    begin_count="$(grep -Fxc "${begin}" "${target}" || true)"
-    end_count="$(grep -Fxc "${end}" "${target}" || true)"
-    [ "${begin_count}" -eq "${end_count}" ] && [ "${begin_count}" -le 1 ] || return 1
-
-    temporary="${directory}/.kubefoundry-block.$$"
+    temporary="${directory}/.kubefactory-block.$$"
+    # 兼容旧品牌块；重复或不完整的标记必须拒绝，不修改用户的其他内容。
     awk -v begin="${begin}" -v end="${end}" '
-        $0 == begin { inside = 1; next }
-        $0 == end && inside { inside = 0; next }
+        { line = $0; gsub(/KubeFoundry/, "KubeFactory", line) }
+        line == begin { if (inside || ++blocks > 1) { invalid = 1; exit 1 }; inside = 1; next }
+        line == end { if (!inside) { invalid = 1; exit 1 }; inside = 0; next }
         !inside { print }
-        END { if (inside) exit 1 }
+        END { if (inside || invalid) exit 1 }
     ' "${target}" > "${temporary}" || { rm -f "${temporary}"; return 1; }
     {
         printf '%s\n' "${begin}"
@@ -291,13 +300,13 @@ kf_external_registry_auth_config() {
     local index
     kf_load_external_registry_auth || return 1
     [ "${KF_EXTERNAL_REGISTRY_AUTH_COUNT}" -gt 0 ] || return 0
-    printf '\n%s\n' '# BEGIN KubeFoundry external registry authentication'
+    printf '\n%s\n' '# BEGIN KubeFactory external registry authentication'
     for ((index=0; index<KF_EXTERNAL_REGISTRY_COUNT; index++)); do
         [ "${KF_EXTERNAL_REGISTRY_AUTH_ENABLED[index]}" = true ] || continue
         printf '[plugins."io.containerd.grpc.v1.cri".registry.configs."%s".auth]\n  auth = "%s"\n' \
             "${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}" "${KF_EXTERNAL_REGISTRY_AUTH_TOKENS[index]}"
     done
-    printf '%s\n' '# END KubeFoundry external registry authentication'
+    printf '%s\n' '# END KubeFactory external registry authentication'
 }
 
 kf_verify_external_registry_auth() {
@@ -308,9 +317,10 @@ kf_verify_external_registry_auth() {
         [ "$(stat -c '%a' "${config}")" = 600 ] && [ "$(stat -c '%u' "${config}")" = "$(id -u)" ] || return 1
     fi
     actual="$(awk '
-        /^# BEGIN KubeFoundry external registry authentication$/ { if (inside || seen++) exit 1; inside = 1; print "" }
+        /^# (BEGIN|END) KubeFoundry external registry authentication$/ { sub(/KubeFoundry/, "KubeFactory") }
+        /^# BEGIN KubeFactory external registry authentication$/ { if (inside || seen++) exit 1; inside = 1; print "" }
         inside { print }
-        /^# END KubeFoundry external registry authentication$/ { if (!inside) exit 1; inside = 0 }
+        /^# END KubeFactory external registry authentication$/ { if (!inside) exit 1; inside = 0 }
         END { if (inside) exit 1 }
     ' "${config}")" || return 1
     [ "${actual}" = "${expected}" ]
@@ -318,7 +328,7 @@ kf_verify_external_registry_auth() {
 
 kf_external_registry_config() {
     local address="$1" skip_verify="$2"
-    printf '%s\n' '# Managed by KubeFoundry external registry v0.3.3' \
+    printf '%s\n' '# Managed by KubeFactory external registry v0.3.3' \
         "server = \"${address}\"" '' "[host.\"${address}\"]" \
         '  capabilities = ["pull", "resolve", "push"]' || return 1
     if [[ "${address}" = https://* ]]; then
@@ -345,7 +355,7 @@ kf_install_external_registries() {
         [ ! -L "${directory}" ] && { [ ! -e "${directory}" ] || [ -d "${directory}" ]; } || return 1
         key="containerd.external.$(printf '%s' "${authority}" | sha256sum | awk '{print $1}')"
         desired["${key}"]=1
-        kf_require_owned_or_absent "${target}" '# Managed by KubeFoundry external registry v0.3.3' || return 1
+        kf_require_owned_or_absent "${target}" '# Managed by KubeFactory external registry v0.3.3' || return 1
         if [ -e "${target}" ]; then
             _kf_manifest_line "${key}" >/dev/null || return 1
         fi
@@ -364,7 +374,7 @@ kf_install_external_registries() {
         if [ -n "${desired[${key}]:-}" ] && [ "${managed}" = PENDING ]; then continue; fi
         [[ "${managed}" =~ ^[0-9a-f]{64}$ ]] || return 1
         if [ -e "${old_target}" ] || [ -L "${old_target}" ]; then
-            kf_require_owned_or_absent "${old_target}" '# Managed by KubeFoundry external registry v0.3.3' || return 1
+            kf_require_owned_or_absent "${old_target}" '# Managed by KubeFactory external registry v0.3.3' || return 1
             current="$(kf_sha256 "${old_target}")"
             [ "${current}" = "${managed}" ] || return 1
         else

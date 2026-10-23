@@ -4,7 +4,7 @@
 # 脚本名称：10-setup-yum-source.sh
 # 功能：配置本地 Kubernetes YUM HTTP 仓库
 # 执行机器：主控制节点
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.2
 #===============================================================================
 
@@ -13,8 +13,8 @@ web_root="${KF_YUM_WEB_ROOT:-/var/www/html}"
 repo_root="${web_root}/repo"
 metadata_file="${repo_root}/repodata/repomd.xml"
 repo_config="${KF_YUM_LOCAL_REPO_CONFIG:-/etc/yum.repos.d/k8s.repo}"
-[ ! -e "${repo_config}" ] || grep -Fqx '# Managed by KubeFoundry v0.3.2' "${repo_config}" || {
-    log_error "YUM Repo 配置已存在且不属于 KubeFoundry: ${repo_config}"
+[ ! -e "${repo_config}" ] || grep -Fqx '# Managed by KubeFactory v0.3.2' "${repo_config}" || {
+    log_error "YUM Repo 配置已存在且不属于 KubeFactory: ${repo_config}"
     exit 1
 }
 metadata_url="${KF_YUM_LOCAL_METADATA_URL:-http://127.0.0.1/repo/repodata/repomd.xml}"
@@ -32,9 +32,9 @@ if [ ! -f "${metadata_file}" ]; then
 fi
 
 cat > "${repo_config}" <<EOF
-# Managed by KubeFoundry v0.3.2
+# Managed by KubeFactory v0.3.2
 [k8s-yum]
-name=KubeFoundry Kubernetes local repository
+name=KubeFactory Kubernetes local repository
 baseurl=file://${repo_root}/
 enabled=1
 gpgcheck=0

@@ -10,7 +10,7 @@ grep -Fq "tar --exclude='./target' -cf - ." "${PACKAGE_SCRIPT}"
 grep -Fq 'cp -a "${PROJECT_ROOT}/scripts/steps" "${backend_project_dir}/scripts/steps"' "${PACKAGE_SCRIPT}"
 grep -Fq 'cp -a "${PROJECT_ROOT}/scripts/verify" "${backend_project_dir}/scripts/verify"' "${PACKAGE_SCRIPT}"
 grep -Fq 'cd "${backend_build_dir}" && mvn -q "${maven_args[@]}"' "${PACKAGE_SCRIPT}"
-grep -Fq 'cp "${backend_build_dir}/target/kubefoundry-backend-0.3.3.jar"' "${PACKAGE_SCRIPT}"
+grep -Fq 'cp "${backend_build_dir}/target/kubefactory-backend-0.3.3.jar"' "${PACKAGE_SCRIPT}"
 grep -Fq 'FRONTEND_BUILD_ROOT="$(mktemp -d)"' "${PACKAGE_SCRIPT}"
 grep -Fq "tar --exclude='./node_modules' --exclude='./dist' -cf - ." "${PACKAGE_SCRIPT}"
 grep -Fq 'cd "${frontend_build_dir}" && npm "${npm_ci_args[@]}" && npm test && npm run build' "${PACKAGE_SCRIPT}"
@@ -58,7 +58,7 @@ for directory in . .. ../.. src; do
     [ "$(stat -c '%u' "${directory}")" = "$(id -u)" ]
 done
 mkdir target
-printf 'built jar\n' > target/kubefoundry-backend-0.3.3.jar
+printf 'built jar\n' > target/kubefactory-backend-0.3.3.jar
 EOF
 cat > "${TEST_ROOT}/bin/npm" <<'EOF'
 #!/bin/bash
@@ -85,7 +85,7 @@ chmod 0755 "${TEST_ROOT}/bin/"*
 export PATH="${TEST_ROOT}/bin:${PATH}"
 export MOCK_SOURCE_ROOT="${PROJECT_ROOT}"
 build_application "${TEST_ROOT}/release"
-[ "$(cat "${TEST_ROOT}/release/app/kubefoundry.jar")" = 'built jar' ]
+[ "$(cat "${TEST_ROOT}/release/app/kubefactory.jar")" = 'built jar' ]
 [ "$(cat "${TEST_ROOT}/release/web/index.html")" = 'built frontend' ]
 [ "$(stat -c '%a' "${PROJECT_ROOT}/web/backend-java")" = 777 ]
 [ "$(cat "${PROJECT_ROOT}/web/backend-java/target/keep.txt")" = 'keep target' ]

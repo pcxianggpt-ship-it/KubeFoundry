@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from kubefoundry.installer.health import (
+from kubefactory.installer.health import (
     check_cluster_health,
     evaluate_cluster_health,
 )
@@ -64,7 +64,7 @@ class ClusterHealthTestCase(unittest.TestCase):
             "kube-flannel kube-flannel-ds-b 1/1 Running 0 8m\n"
         )
         with patch(
-            "kubefoundry.installer.health.run_ssh",
+            "kubefactory.installer.health.run_ssh",
             side_effect=[
                 (0, node_output, ""),
                 (0, pod_output, ""),
@@ -82,7 +82,7 @@ class ClusterHealthTestCase(unittest.TestCase):
 
     def test_remote_health_check_reports_kubectl_failure(self):
         with patch(
-            "kubefoundry.installer.health.run_ssh",
+            "kubefactory.installer.health.run_ssh",
             return_value=(1, "", "connection refused"),
         ):
             code, out, err = check_cluster_health(
@@ -111,7 +111,7 @@ class ClusterHealthTestCase(unittest.TestCase):
             "kube-flannel kube-flannel-ds-b 1/1 Running 0 15s\n"
         )
         with patch(
-            "kubefoundry.installer.health.run_ssh",
+            "kubefactory.installer.health.run_ssh",
             side_effect=[
                 (0, not_ready_nodes, ""),
                 (0, pending_pods, ""),

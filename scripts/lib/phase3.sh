@@ -3,12 +3,12 @@
 #===============================================================================
 # 脚本名称：phase3.sh
 # 功能：Kubemate phase3 组件脚本公共函数
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.1
 #===============================================================================
 
-[ -n "${_KUBEFNDRY_PHASE3_LOADED:-}" ] && return 0
-_KUBEFNDRY_PHASE3_LOADED=1
+[ -n "${_KUBEFACTORY_PHASE3_LOADED:-}" ] && return 0
+_KUBEFACTORY_PHASE3_LOADED=1
 
 phase3_init() {
     set -o errexit -o nounset -o pipefail
@@ -43,13 +43,37 @@ phase3_helm_upgrade() {
     local namespace="$2"
     local chart="$3"
     shift 3
-    local labels='app.kubernetes.io/managed-by=kubefoundry'
+    local labels='app.kubernetes.io/managed-by=kubefactory'
     local -a atomic_args=()
     if [ -n "${KF_COMPONENT_GROUP_KEY:-}" ]; then
-        labels+=",kubefoundry.io/component-group=${KF_COMPONENT_GROUP_KEY}"
+        labels+=",kubefactory.io/component-group=${KF_COMPONENT_GROUP_KEY}"
     fi
     if [[ "${KF_COMPONENT_MEDIA_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
-        labels+=",kubefoundry.io/media-sha256=${KF_COMPONENT_MEDIA_SHA256:0:63}"
+        labels+=",kubefactory.io/media-sha256=${KF_COMPONENT_MEDIA_SHA256:0:63}"
+    fi
+    # Helm 会合并旧 release 标签。仅在确认受管身份且新介质摘要完整后迁移旧品牌标签，
+    # 避免旧摘要随升级残留，也不能借迁移接管其他组件或外部 release。
+    local metadata manager old_group new_group old_checksum
+    if metadata=$(helm get metadata "${release}" --namespace "${namespace}" -o json 2>&1); then
+        if printf '%s\n' "${metadata}" | grep -Eq '"kubefoundry\.io/(component-group|media-sha256)"'; then
+            manager=$(printf '%s\n' "${metadata}" | sed -nE 's/.*"app.kubernetes.io\/managed-by"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+            old_group=$(printf '%s\n' "${metadata}" | sed -nE 's/.*"kubefoundry\.io\/component-group"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+            new_group=$(printf '%s\n' "${metadata}" | sed -nE 's/.*"kubefactory\.io\/component-group"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+            old_checksum=$(printf '%s\n' "${metadata}" | sed -nE 's/.*"kubefoundry\.io\/media-sha256"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+            [ -n "${KF_COMPONENT_GROUP_KEY:-}" ] && [[ "${KF_COMPONENT_MEDIA_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] \
+                && { { [ "${manager}" = kubefoundry ] && [ "${old_group}" = "${KF_COMPONENT_GROUP_KEY}" ]; } \
+                    || { [ "${manager}" = kubefactory ] && [ "${new_group}" = "${KF_COMPONENT_GROUP_KEY}" ]; }; } \
+                && { [ -z "${old_group}" ] || [ "${old_group}" = "${KF_COMPONENT_GROUP_KEY}" ]; } \
+                && { [ -z "${new_group}" ] || [ "${new_group}" = "${KF_COMPONENT_GROUP_KEY}" ]; } \
+                && { [ -z "${old_checksum}" ] || [[ "${old_checksum}" =~ ^[0-9a-f]{63}$ ]]; } || {
+                log_error "旧 Helm release 归属或介质摘要证据不完整，拒绝迁移标签: ${namespace}/${release}"
+                return 1
+            }
+            labels+=",kubefoundry.io/component-group=null,kubefoundry.io/media-sha256=null"
+        fi
+    elif [[ "${metadata}" != *'release: not found'* ]]; then
+        log_error "无法核对 Helm release 元数据，拒绝升级: ${namespace}/${release}"
+        return 1
     fi
     if [ "${KF_HELM_ATOMIC:-0}" = 1 ]; then
         case "$(helm version --short)" in
@@ -65,12 +89,12 @@ phase3_helm_upgrade() {
 
 phase3_apply_managed() {
     local manifest="$1"
-    local -a labels=(app.kubernetes.io/managed-by=kubefoundry)
+    local -a labels=(app.kubernetes.io/managed-by=kubefactory)
     if [ -n "${KF_COMPONENT_GROUP_KEY:-}" ]; then
-        labels+=("kubefoundry.io/component-group=${KF_COMPONENT_GROUP_KEY}")
+        labels+=("kubefactory.io/component-group=${KF_COMPONENT_GROUP_KEY}")
     fi
     phase3_apply_crds_first "${manifest}"
-    kubectl apply --server-side --field-manager=kubefoundry --force-conflicts -f "${manifest}"
+    kubectl apply --server-side --field-manager=kubefactory --force-conflicts -f "${manifest}"
     kubectl label --overwrite -f "${manifest}" "${labels[@]}"
 }
 
@@ -114,7 +138,7 @@ phase3_apply_crds_first() {
             if ! grep -Eq '^[[:space:]]*kind:[[:space:]]*CustomResourceDefinition([[:space:]]|$)' "${document}"; then
                 continue
             fi
-            if ! kubectl apply --server-side --field-manager=kubefoundry --force-conflicts -f "${document}"; then
+            if ! kubectl apply --server-side --field-manager=kubefactory --force-conflicts -f "${document}"; then
                 status=1
                 break
             fi
@@ -161,7 +185,7 @@ phase3_apply_configmap() {
     {
         printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: %s\n' \
             "${name}" "${namespace}"
-        printf '  labels:\n    app.kubernetes.io/managed-by: kubefoundry\ndata:\n  %s: |-\n' "${key}"
+        printf '  labels:\n    app.kubernetes.io/managed-by: kubefactory\ndata:\n  %s: |-\n' "${key}"
         sed 's/^/    /' "${file}"
     } > "${manifest}"
     if ! phase3_apply_managed "${manifest}"; then

@@ -1,4 +1,4 @@
-# KubeFoundry v0.3.0 Kubemate 组件安装设计
+# KubeFactory v0.3.0 Kubemate 组件安装设计
 
 ## 1. 文档信息
 
@@ -28,7 +28,7 @@ v0.3.0 完成以下目标：
 
 1. 将选定的 phase3 组件纳入 Java 安装编排、任务日志、失败处理和验证体系。
 2. 在“03 / Kubemate 组件”中配置是否启用 Kubemate 组件及各组件组。
-3. 由 KubeFoundry 离线介质向主控制节点部署与节点架构匹配的 Helm。
+3. 由 KubeFactory 离线介质向主控制节点部署与节点架构匹配的 Helm。
 4. 支持新集群在 Kubernetes 基础安装完成后继续安装组件。
 5. 支持 v0.2.1 已安装集群直接补装尚未安装的组件组，不要求先执行远程重置。
 6. 将有强依赖的 `OpenEBS、MinIO、Loki、Alloy` 作为一个不可拆分的原子配置组。
@@ -159,9 +159,9 @@ Java 根据主控制节点的架构选择资源，分发到任务临时目录，
 ### 8.2 幂等和所有权
 
 - `helm version --short` 成功且版本符合要求时跳过复制。
-- KubeFoundry 覆盖或新装 Helm 时，在受管目录写入版本和校验和标记。
-- 如果主控制节点已存在非 KubeFoundry 管理且版本不兼容的 Helm，预检查失败并提示用户处理，不直接覆盖未知文件。
-- 远程重置只清理由 KubeFoundry 标记安装的 Helm；用户原有 Helm 保留。
+- KubeFactory 覆盖或新装 Helm 时，在受管目录写入版本和校验和标记。
+- 如果主控制节点已存在非 KubeFactory 管理且版本不兼容的 Helm，预检查失败并提示用户处理，不直接覆盖未知文件。
+- 远程重置只清理由 KubeFactory 标记安装的 Helm；用户原有 Helm 保留。
 
 ### 8.3 可用性验证
 
@@ -193,7 +193,7 @@ NFS 组至少需要以下字段：
 
 | 字段 | 规则 |
 | --- | --- |
-| NFS 服务器地址 | 必填 IPv4；匹配集群节点时可由 KubeFoundry 管理 exports |
+| NFS 服务器地址 | 必填 IPv4；匹配集群节点时可由 KubeFactory 管理 exports |
 | 共享目录 | 必须为安全的 Linux 绝对路径 |
 | Worker 挂载目录 | 必须位于允许的数据目录，默认 `${kubernetes_work_dir}/nfs_root` |
 | StorageClass 名称 | 必填，符合 Kubernetes 资源命名规则，默认 `nfs-storage` |
@@ -301,7 +301,7 @@ InstallPlanAssembler         # 新集群全量计划组合
 phase3 脚本不得假设远端存在 `${APP_DIR}/kube-media`。每个 `InstallStep` 显式声明所需资源，Java 只把已启用组的 Chart、values 和 YAML 分发到任务隔离目录，例如：
 
 ```text
-/tmp/kubefoundry/jobs/{jobId}/resources/{groupKey}/
+/tmp/kubefactory/jobs/{jobId}/resources/{groupKey}/
 ```
 
 安装脚本只从该目录读取。任务结束后按现有安全清理规则删除临时资源，安装日志保留。
@@ -434,7 +434,7 @@ Prometheus
 
 ## 16. 重置与清理
 
-远程重置在执行 kubeadm reset 前，根据最近一次安装快照和组件状态按依赖逆序清理 KubeFoundry 管理的组件：
+远程重置在执行 kubeadm reset 前，根据最近一次安装快照和组件状态按依赖逆序清理 KubeFactory 管理的组件：
 
 ```text
 OpenEBS -> MinIO -> Alloy -> Loki
@@ -447,12 +447,12 @@ NFS Provisioner -> Worker 挂载 -> 受管 exports 行
 
 清理必须遵守：
 
-- 只删除带 KubeFoundry 标记或明确记录在快照中的资源。
-- Helm release 还必须同时具备 `app.kubernetes.io/managed-by=kubefoundry` 和与安装快照一致的 `kubefoundry.io/media-sha256` 标签；任一条件不满足时跳过卸载。
+- 只删除带 KubeFactory 标记或明确记录在快照中的资源。
+- Helm release 还必须同时具备 `app.kubernetes.io/managed-by=kubefactory` 和与安装快照一致的 `kubefactory.io/media-sha256` 标签；任一条件不满足时跳过卸载。
 - NFS `/etc/fstab` 和 `/etc/exports` 只删除带受管注释的行，不覆盖用户其他配置。
 - 外部 NFS 模式不修改外部服务器。
 - 组件清理失败时重置任务失败并保持配置锁，不能继续宣称集群已清理。
-- Helm 只在确认由 KubeFoundry 安装且不再被其他任务使用时删除。
+- Helm 只在确认由 KubeFactory 安装且不再被其他任务使用时删除。
 - 全部重置成功后，所有组件组状态回到 `not_installed`。
 
 组件清理涉及远端系统文件和持久数据，实现前必须进行专项安全复核。

@@ -4,9 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 
-from kubefoundry.api.routes import create_app
-from kubefoundry.store.db import init_db
-from kubefoundry.store.repository import Repository
+from kubefactory.api.routes import create_app
+from kubefactory.store.db import init_db
+from kubefactory.store.repository import Repository
 
 
 class JobLifecycleTestCase(unittest.TestCase):
@@ -15,7 +15,7 @@ class JobLifecycleTestCase(unittest.TestCase):
         self.old_db_path = os.environ.get("KF_DB_PATH")
         self.old_data_dir = os.environ.get("KF_DATA_DIR")
         os.environ["KF_DATA_DIR"] = self.temp_dir
-        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefoundry.db")
+        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefactory.db")
         init_db()
 
     def tearDown(self):

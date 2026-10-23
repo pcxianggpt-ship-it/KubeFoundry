@@ -13,8 +13,8 @@ phase3_init
 : "${KF_NFS_SHARE_PATH:?缺少 NFS 共享目录}"
 : "${KF_NFS_EXPORTS_MODE:?缺少 NFS exports 模式}"
 
-managed_marker_begin="# >>>KubeFoundry NFS exports>>>"
-managed_marker_end="# <<<KubeFoundry NFS exports<<<"
+managed_marker_begin="# >>>KubeFactory NFS exports>>>"
+managed_marker_end="# <<<KubeFactory NFS exports<<<"
 export_entry="${KF_NFS_SHARE_PATH} *(rw,sync,no_subtree_check,no_root_squash)"
 exports_file="${KF_NFS_EXPORTS_FILE:-/etc/exports}"
 

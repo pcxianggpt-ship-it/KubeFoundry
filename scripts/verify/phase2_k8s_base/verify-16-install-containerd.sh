@@ -27,7 +27,7 @@ if ! [[ "${registry_port}" =~ ^[0-9]+$ ]] \
 fi
 buildkit_config=/etc/buildkit/buildkitd.toml
 [ -f "${buildkit_config}" ] || missing "BuildKit 配置不存在: ${buildkit_config}"
-grep -Fqx '# Managed by KubeFoundry v0.3.2' "${buildkit_config}" || \
+grep -Fqx '# Managed by KubeFactory v0.3.2' "${buildkit_config}" || \
     missing "BuildKit 配置受管标记缺失"
 grep -Fqx "[registry.\"${KF_REGISTRY_IP}:${registry_port}\"]" "${buildkit_config}" || \
     missing "BuildKit Registry 地址不匹配"
@@ -37,10 +37,10 @@ for registry_config in \
     "/etc/containerd/certs.d/${KF_REGISTRY_IP}:5000/hosts.toml" \
     /etc/containerd/certs.d/registry:5000/hosts.toml; do
     [ -f "${registry_config}" ] || missing "containerd Registry 配置不存在: ${registry_config}"
-    grep -Fqx '# Managed by KubeFoundry v0.3.2' "${registry_config}" || \
+    grep -Fqx '# Managed by KubeFactory v0.3.2' "${registry_config}" || \
         missing "containerd Registry 受管标记缺失: ${registry_config}"
 done
-manifest=/var/lib/kubefoundry/managed-config/manifest.tsv
+manifest=/var/lib/kubefactory/managed-config/manifest.tsv
 [ -f "${manifest}" ] || missing "containerd 配置基线清单不存在"
 [ "$(stat -c '%a' "${manifest}" 2>/dev/null)" = 600 ] || missing "containerd 配置基线清单权限不安全"
 grep -Fq $'containerd.config\t/etc/containerd/config.toml\t' "${manifest}" || \

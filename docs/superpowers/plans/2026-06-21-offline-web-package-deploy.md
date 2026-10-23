@@ -1,4 +1,4 @@
-# KubeFoundry Web 离线打包部署实施计划
+# KubeFactory Web 离线打包部署实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -15,7 +15,7 @@
 - 创建 `package.sh`：联网制作机的一键打包入口。
 - 创建 `deploy.sh`：目标机的一键部署和服务维护入口。
 - 创建 `scripts/tests/test_web_package_deploy.sh`：测试脚本参数、压缩包结构、路径和 systemd 内容。
-- 修改 `web/backend/kubefoundry/api/routes.py`：提供前端静态资源和 SPA 路由回退。
+- 修改 `web/backend/kubefactory/api/routes.py`：提供前端静态资源和 SPA 路由回退。
 - 修改 `web/backend/tests/test_api.py`：验证前端入口、静态文件和 API 404 边界。
 - 修改 `web/backend/requirements.txt`：加入固定版本 Gunicorn。
 - 修改 `README.md`：增加离线打包和生产部署说明。
@@ -24,7 +24,7 @@
 ### Task 1: Flask 提供生产前端资源
 
 **Files:**
-- Modify: `web/backend/kubefoundry/api/routes.py`
+- Modify: `web/backend/kubefactory/api/routes.py`
 - Modify: `web/backend/tests/test_api.py`
 
 - [ ] **Step 1: 写失败测试**
@@ -35,7 +35,7 @@
 def test_frontend_static_files_and_spa_fallback(self):
     response = self.client.get("/")
     self.assertEqual(response.status_code, 200)
-    self.assertIn("KubeFoundry production", response.get_data(as_text=True))
+    self.assertIn("KubeFactory production", response.get_data(as_text=True))
 
     response = self.client.get("/assets/app.js")
     self.assertEqual(response.status_code, 200)
@@ -43,7 +43,7 @@ def test_frontend_static_files_and_spa_fallback(self):
 
     response = self.client.get("/clusters/1/install")
     self.assertEqual(response.status_code, 200)
-    self.assertIn("KubeFoundry production", response.get_data(as_text=True))
+    self.assertIn("KubeFactory production", response.get_data(as_text=True))
 
     response = self.client.get("/api/not-found")
     self.assertEqual(response.status_code, 404)
@@ -101,7 +101,7 @@ Expected: 所有 API 测试通过。
 - [ ] **Step 5: 提交**
 
 ```bash
-git add web/backend/kubefoundry/api/routes.py web/backend/tests/test_api.py
+git add web/backend/kubefactory/api/routes.py web/backend/tests/test_api.py
 git commit -m "功能：支持后端托管生产前端资源"
 ```
 
@@ -148,7 +148,7 @@ Expected: FAIL，`deploy.sh` 不存在。
 
 ```bash
 DEFAULT_PORT="10001"
-SERVICE_NAME="kubefoundry-web"
+SERVICE_NAME="kubefactory-web"
 DEPLOY_ROOT="$(pwd -P)"
 APP_DIR="${DEPLOY_ROOT}/app"
 DATA_DIR="${DEPLOY_ROOT}/data"
@@ -166,19 +166,19 @@ python3 -m venv --system-site-packages "${VENV_DIR}"
     -r "${APP_DIR}/requirements.txt"
 ```
 
-生成 `/etc/systemd/system/kubefoundry-web.service`，核心内容为：
+生成 `/etc/systemd/system/kubefactory-web.service`，核心内容为：
 
 ```ini
 [Service]
 WorkingDirectory=${APP_DIR}/backend
-Environment=KF_DB_PATH=${DATA_DIR}/kubefoundry.db
+Environment=KF_DB_PATH=${DATA_DIR}/kubefactory.db
 Environment=KF_DATA_DIR=${DATA_DIR}
 Environment=KF_FRONTEND_DIST=${APP_DIR}/frontend-dist
-ExecStart=${VENV_DIR}/bin/gunicorn --workers 1 --threads 4 --bind 0.0.0.0:${PORT} --access-logfile ${LOG_DIR}/access.log --error-logfile ${LOG_DIR}/error.log kubefoundry.api.routes:create_app()
+ExecStart=${VENV_DIR}/bin/gunicorn --workers 1 --threads 4 --bind 0.0.0.0:${PORT} --access-logfile ${LOG_DIR}/access.log --error-logfile ${LOG_DIR}/error.log kubefactory.api.routes:create_app()
 Restart=on-failure
 ```
 
-测试模式将 service 文件写入 `${DEPLOY_ROOT}/logs/kubefoundry-web.service.test`，不要求 root、不调用 systemctl、不执行健康检查。
+测试模式将 service 文件写入 `${DEPLOY_ROOT}/logs/kubefactory-web.service.test`，不要求 root、不调用 systemctl、不执行健康检查。
 
 - [ ] **Step 4: 验证部署测试通过**
 
@@ -210,17 +210,17 @@ git commit -m "功能：增加Web一键离线部署脚本"
 测试 `package.sh --help`、默认输出名称和测试模式打包：
 
 ```bash
-bash "${PROJECT_ROOT}/package.sh" --help | grep -q "dist/kubefoundry-web-v"
+bash "${PROJECT_ROOT}/package.sh" --help | grep -q "dist/kubefactory-web-v"
 KF_PACKAGE_TEST_MODE=1 bash "${PROJECT_ROOT}/package.sh"
-tar -tzf "${PROJECT_ROOT}/dist/kubefoundry-web-v0.1.0.tar.gz" |
-    grep -q "kubefoundry-web-v0.1.0/deploy.sh"
+tar -tzf "${PROJECT_ROOT}/dist/kubefactory-web-v0.1.0.tar.gz" |
+    grep -q "kubefactory-web-v0.1.0/deploy.sh"
 ```
 
 继续断言压缩包包含：
 
 ```text
 backend/app.py
-backend/kubefoundry/
+backend/kubefactory/
 frontend-dist/index.html
 wheels/
 requirements.txt
@@ -251,7 +251,7 @@ gunicorn==21.2.0
 
 - [ ] **Step 4: 实现打包脚本**
 
-`package.sh` 使用 `set -euo pipefail`，读取 `web/backend/kubefoundry/__init__.py` 中的版本号，正常模式执行：
+`package.sh` 使用 `set -euo pipefail`，读取 `web/backend/kubefactory/__init__.py` 中的版本号，正常模式执行：
 
 ```bash
 cd web/frontend
@@ -275,7 +275,7 @@ find . -type f ! -name SHA256SUMS -print0 |
 最后生成：
 
 ```text
-dist/kubefoundry-web-v0.1.0.tar.gz
+dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 测试模式不运行 npm 或 pip，创建最小前端文件和空 wheel 占位文件，用于验证归档结构。
@@ -331,7 +331,7 @@ Expected: FAIL，现有文档缺少生产部署命令。
 
 ```bash
 bash package.sh
-sudo bash deploy.sh dist/kubefoundry-web-v0.1.0.tar.gz
+sudo bash deploy.sh dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 并记录默认端口 `10001`、`${PWD}/app`、`${PWD}/data`、`${PWD}/logs`、目标机 Python 3/venv 要求、目录不可移动、systemd 维护命令和重复部署保留数据。
@@ -411,8 +411,8 @@ Run:
 
 ```bash
 bash package.sh
-tar -tzf dist/kubefoundry-web-v0.1.0.tar.gz
-sha256sum dist/kubefoundry-web-v0.1.0.tar.gz
+tar -tzf dist/kubefactory-web-v0.1.0.tar.gz
+sha256sum dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 Expected: 压缩包生成成功，包含后端、前端、依赖、部署脚本和校验文件。

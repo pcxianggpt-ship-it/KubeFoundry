@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：49-install-minio.sh
 # 功能：通过固定配置文件安装 MinIO Operator 和四节点 Tenant
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.1
 #===============================================================================
 
@@ -44,12 +44,14 @@ cp -a "${resource_dir}/." "${tenant_dir}/"
 # 已保留的 Tenant 凭据可能已由用户轮换，重装不能用介质中的旧值覆盖。
 # 仅查询归属和键是否存在，不读取、回显或复制 Secret 内容。
 existing_secret=$(kubectl get secret kubemate-minio-env --namespace kubemate-system \
-    --ignore-not-found -o go-template='{{.metadata.name}}|{{index .metadata.labels "app.kubernetes.io/managed-by"}}|{{index .metadata.labels "kubefoundry.io/component-group"}}|{{if index .data "config.env"}}present{{end}}') || {
+    --ignore-not-found -o go-template='{{.metadata.name}}|{{index .metadata.labels "app.kubernetes.io/managed-by"}}|{{with .metadata.labels}}{{ $new := index . "kubefactory.io/component-group" }}{{ $old := index . "kubefoundry.io/component-group" }}{{if and $new $old (ne $new $old)}}__conflict__{{else if eq (index . "app.kubernetes.io/managed-by") "kubefoundry"}}{{$old}}{{else}}{{$new}}{{end}}{{end}}|{{if index .data "config.env"}}present{{end}}') || {
     log_error "无法核对已有 MinIO Tenant Secret，禁止覆盖凭据"
     exit 1
 }
 if [ -n "${existing_secret}" ]; then
-    [ "${existing_secret}" = "kubemate-minio-env|kubefoundry|${KF_COMPONENT_GROUP_KEY:-storage_observability}|present" ] || {
+    # 兼容旧品牌 Secret，仍要求管理者、同品牌组件组和配置键完整匹配。
+    { [ "${existing_secret}" = "kubemate-minio-env|kubefactory|${KF_COMPONENT_GROUP_KEY:-storage_observability}|present" ] \
+        || [ "${existing_secret}" = "kubemate-minio-env|kubefoundry|${KF_COMPONENT_GROUP_KEY:-storage_observability}|present" ]; } || {
         log_error "已有 MinIO Tenant Secret 归属或配置键不匹配，禁止覆盖凭据"
         exit 1
     }
@@ -109,11 +111,17 @@ kubectl get storageclass openebs-hostpath >/dev/null 2>&1 || {
     log_error "MinIO Tenant 所需 StorageClass 不存在: openebs-hostpath"
     exit 1
 }
-kubectl label nodes "${minio_nodes[@]:0:4}" kubefoundry.io/minio=true --overwrite
+kubectl label nodes "${minio_nodes[@]:0:4}" kubefactory.io/minio=true --overwrite
+# 只有仍使用旧调度键的既有 Tenant 才补充旧节点标记，新安装不写旧品牌。
+legacy_minio_selector=$(kubectl get tenant kubemate-minio --namespace kubemate-system --ignore-not-found \
+    -o jsonpath='{.spec.pools[*].nodeSelector.kubefoundry\.io/minio}')
+if [ -n "${legacy_minio_selector}" ]; then
+    kubectl label nodes "${minio_nodes[@]:0:4}" kubefoundry.io/minio=true --overwrite
+fi
 kubectl apply -k "${tenant_dir}"
 kubectl label --overwrite -k "${tenant_dir}" \
-    app.kubernetes.io/managed-by=kubefoundry \
-    kubefoundry.io/component-group="${KF_COMPONENT_GROUP_KEY:-storage_observability}"
+    app.kubernetes.io/managed-by=kubefactory \
+    kubefactory.io/component-group="${KF_COMPONENT_GROUP_KEY:-storage_observability}"
 
 tenant_name="kubemate-minio"
 namespace="kubemate-system"

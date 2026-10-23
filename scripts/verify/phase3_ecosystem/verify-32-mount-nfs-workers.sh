@@ -31,6 +31,6 @@ case "${status}" in
 esac
 [ "${source_path}" = "${KF_NFS_SERVER}:${KF_NFS_SHARE_PATH}" ] || missing "NFS 工作节点挂载来源不匹配"
 managed_block_complete "${KF_NFS_FSTAB_FILE:-/etc/fstab}" \
-    '# >>>KubeFoundry NFS fstab>>>' '# <<<KubeFoundry NFS fstab<<<' || \
+    '# >>>KubeFactory NFS fstab>>>' '# <<<KubeFactory NFS fstab<<<' || \
     missing "NFS fstab 受管块不完整"
 printf '[SUCCESS] 当前 Worker NFS 挂载已就绪\n'

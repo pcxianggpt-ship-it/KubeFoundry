@@ -1,4 +1,4 @@
-# KubeFoundry Web Wizard v0.1.0 使用说明
+# KubeFactory Web Wizard v0.1.0 使用说明
 
 ## 离线生产部署
 
@@ -11,13 +11,13 @@ bash package.sh
 生成的发布包位于：
 
 ```text
-dist/kubefoundry-web-v0.1.0.tar.gz
+dist/kubefactory-web-v0.1.0.tar.gz
 ```
 
 将发布包和 `deploy.sh` 复制到目标 Linux 服务器。进入最终部署目录后执行：
 
 ```bash
-sudo bash deploy.sh kubefoundry-web-v0.1.0.tar.gz
+sudo bash deploy.sh kubefactory-web-v0.1.0.tar.gz
 ```
 
 部署脚本以执行时的 `${PWD}` 为安装根目录：
@@ -45,7 +45,7 @@ sudo bash deploy.sh --status
 sudo bash deploy.sh --restart
 sudo bash deploy.sh --stop
 sudo bash deploy.sh --uninstall
-journalctl -u kubefoundry-web -f
+journalctl -u kubefactory-web -f
 ```
 
 ## 后端启动
@@ -67,13 +67,13 @@ http://127.0.0.1:5000
 数据库默认创建在：
 
 ```text
-data/kubefoundry.db
+data/kubefactory.db
 ```
 
 可以用环境变量覆盖默认路径：
 
 ```bash
-export KF_DB_PATH=/data/kubefoundry.db
+export KF_DB_PATH=/data/kubefactory.db
 export KF_WEB_HOST=0.0.0.0
 export KF_WEB_PORT=5000
 python3 app.py

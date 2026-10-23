@@ -58,7 +58,7 @@ mkdir -p "${FRONTEND_TEST_DIR}"
 mkdir -p "${TEST_ROOT}/data"
 chmod 700 "${TEST_ROOT}/data"
 KF_DATA_DIR="${TEST_ROOT}/data" \
-    java -jar "${BACKEND_DIR}/target/kubefoundry-backend-0.3.3.jar" \
+    java -jar "${BACKEND_DIR}/target/kubefactory-backend-0.3.3.jar" \
     --server.port="${API_PORT}" >"${TEST_ROOT}/backend.log" 2>&1 &
 BACKEND_PID=$!
 

@@ -75,8 +75,8 @@
 
 2026-10-02 已在 WSL 中使用 Linux JDK 17 重新测试并构建前后端，生成 x86_64 离线发布包：
 
-- `dist/kubefoundry-web-v0.3.2-x86_64-UI重构.tar.gz`
-- 校验文件：`dist/kubefoundry-web-v0.3.2-x86_64-UI重构.tar.gz.sha256`
+- `dist/kubefactory-web-v0.3.2-x86_64-UI重构.tar.gz`
+- 校验文件：`dist/kubefactory-web-v0.3.2-x86_64-UI重构.tar.gz.sha256`
 - 大小：126176698 字节。
 - SHA-256：`035a66d897eff7f3b22f1441e786608ead92c8ff6709921ac1c8de249c921f2c`。
 

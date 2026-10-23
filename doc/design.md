@@ -1,4 +1,4 @@
-# KubeFoundry K8S 集群一键安装工具设计方案
+# KubeFactory K8S 集群一键安装工具设计方案
 
 > 维护状态：本文记录早期 Bash CLI 架构。自 v0.3.2 起，项目停止支持旧 CLI，`scripts/main.sh` 已删除；当前安装入口、任务编排和状态管理以 Web Wizard Java 后端及 `doc/v0.3.2/` 版本文档为准。本文中的 CLI 示例仅作为历史设计记录，不可用于当前版本操作。
 
@@ -54,7 +54,7 @@
 ## 三、项目结构设计
 
 ```
-KubeFoundry/
+KubeFactory/
 ├── scripts/                    # 脚本目录
 │   ├── lib/                  # 公共函数库
 │   │   ├── logger.sh        # 日志函数（颜色、格式）
@@ -855,7 +855,7 @@ COLOR_BLUE='\033[0;34m'
 COLOR_NC='\033[0m' # No Color
 
 # 日志文件
-LOG_FILE="/tmp/kubefoundry_install.log"
+LOG_FILE="/tmp/kubefactory_install.log"
 
 # 日志函数
 log_info() {
@@ -993,8 +993,8 @@ rollback_file() {
 
 ```bash
 # 1. 克隆项目
-git clone <repo> KubeFoundry
-cd KubeFoundry
+git clone <repo> KubeFactory
+cd KubeFactory
 
 # 2. 安装必要工具
 yum install -y yq jq bc
@@ -1020,7 +1020,7 @@ vi config/cluster.yaml
 
 ```bash
 # 查看安装日志
-tail -f /tmp/kubefoundry_install.log
+tail -f /tmp/kubefactory_install.log
 ```
 
 ---

@@ -14,7 +14,9 @@ if [ "$1" = get ] && [ "$2" = metadata ]; then
     if [ "${KF_RESET_UNMANAGED_RELEASE:-0}" = 1 ]; then
         printf '%s\n' '{"labels":{"app.kubernetes.io/managed-by":"other"}}'
     else
-        printf '%s\n' '{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/media-sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+        printf '{"labels":{"app.kubernetes.io/managed-by":"%s","%s.io/media-sha256":"%s"}}\n' \
+            "${KF_RESET_TEST_BRAND:-kubefactory}" "${KF_RESET_TEST_BRAND:-kubefactory}" \
+            "${KF_RESET_TEST_CHECKSUM:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
     fi
 fi
 exit 0
@@ -31,7 +33,7 @@ export KF_RESET_HELM_LOG="${TMP}/helm.log"
 export KF_RESET_KUBECTL_LOG="${TMP}/kubectl.log"
 export KUBECONFIG="${TMP}/admin.conf"
 export KF_RESET_COMPONENT_GROUPS='nfs,kubemate,traefik,storage_observability,prometheus,redis_sentinel'
-export KF_RESET_HELM_RELEASE_CHECKSUMS='alloy=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,loki=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,openebs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,nfs-subdir-external-provisioner=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,kubefoundry-redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+export KF_RESET_HELM_RELEASE_CHECKSUMS='alloy=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,loki=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,openebs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,nfs-subdir-external-provisioner=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,kubefactory-redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 touch "${KUBECONFIG}"
 log_info() { :; }
 log_success() { :; }
@@ -46,15 +48,15 @@ grep -Fxq 'uninstall openebs --namespace kubemate-system --wait --timeout 10m' "
 grep -Fxq 'uninstall nfs-subdir-external-provisioner --namespace kubemate-system --wait --timeout 10m' \
     "${KF_RESET_HELM_LOG}"
 grep -Fxq 'uninstall redis --namespace redis-sentinel --wait --timeout 10m' "${KF_RESET_HELM_LOG}"
-grep -Fxq 'uninstall kubefoundry-redis --namespace redis-sentinel --wait --timeout 10m' \
+grep -Fxq 'uninstall kubefactory-redis --namespace redis-sentinel --wait --timeout 10m' \
     "${KF_RESET_HELM_LOG}"
-grep -Fq -- '--selector app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=redis_sentinel' \
+grep -Fq -- '--selector app.kubernetes.io/managed-by=kubefactory,kubefactory.io/component-group=redis_sentinel' \
     "${KF_RESET_KUBECTL_LOG}"
 test "$(grep -nF 'uninstall alloy' "${KF_RESET_HELM_LOG}" | cut -d: -f1)" \
     -lt "$(grep -nF 'uninstall loki' "${KF_RESET_HELM_LOG}" | cut -d: -f1)"
 test "$(grep -nF 'uninstall loki' "${KF_RESET_HELM_LOG}" | cut -d: -f1)" \
     -lt "$(grep -nF 'uninstall openebs' "${KF_RESET_HELM_LOG}" | cut -d: -f1)"
-grep -Fq -- '--selector app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=kubemate' \
+grep -Fq -- '--selector app.kubernetes.io/managed-by=kubefactory,kubefactory.io/component-group=kubemate' \
     "${KF_RESET_KUBECTL_LOG}"
 
 if KF_RESET_COMPONENT_GROUPS='nfs,unknown' bash "${ROOT}/scripts/steps/reset/reset-kubemate-components.sh"; then
@@ -69,6 +71,20 @@ export KF_RESET_UNMANAGED_RELEASE=1
 bash "${ROOT}/scripts/steps/reset/reset-kubemate-components.sh"
 ! grep -Fq 'uninstall nfs-subdir-external-provisioner' "${KF_RESET_HELM_LOG}"
 unset KF_RESET_UNMANAGED_RELEASE
+
+# 旧品牌 release 仍须同品牌受管标记和快照校验和同时匹配。
+: > "${KF_RESET_HELM_LOG}"
+KF_RESET_TEST_BRAND=kubefoundry KF_RESET_COMPONENT_GROUPS=redis_sentinel \
+    KF_RESET_HELM_RELEASE_CHECKSUMS='kubefoundry-redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+    bash "${ROOT}/scripts/steps/reset/reset-kubemate-components.sh"
+grep -Fxq 'uninstall kubefoundry-redis --namespace redis-sentinel --wait --timeout 10m' "${KF_RESET_HELM_LOG}"
+grep -Fq -- '--selector app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=redis_sentinel' "${KF_RESET_KUBECTL_LOG}"
+: > "${KF_RESET_HELM_LOG}"
+KF_RESET_TEST_BRAND=kubefoundry KF_RESET_TEST_CHECKSUM=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+    KF_RESET_COMPONENT_GROUPS=redis_sentinel \
+    KF_RESET_HELM_RELEASE_CHECKSUMS='kubefoundry-redis=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+    bash "${ROOT}/scripts/steps/reset/reset-kubemate-components.sh"
+! grep -Fq 'uninstall kubefoundry-redis' "${KF_RESET_HELM_LOG}"
 
 for groups in redis_sentinel openebs; do
     : > "${KF_RESET_HELM_LOG}"
@@ -98,29 +114,29 @@ source <(awk '/^require_safe_work_dir "\$\{KF_K8S_HOME:-\}"/{exit} {print}' \
 FSTAB="${TMP}/fstab"
 cat > "${FSTAB}" <<'EOF'
 UUID=user-root / ext4 defaults 0 1
-# >>>KubeFoundry NFS fstab>>>
-10.0.0.10:/srv/share /data/kubefoundry-nfs nfs defaults,_netdev 0 0
-# <<<KubeFoundry NFS fstab<<<
+# >>>KubeFactory NFS fstab>>>
+10.0.0.10:/srv/share /data/kubefactory-nfs nfs defaults,_netdev 0 0
+# <<<KubeFactory NFS fstab<<<
 UUID=user-data /data ext4 defaults 0 2
 EOF
-remove_managed_block "${FSTAB}" '# >>>KubeFoundry NFS fstab>>>' '# <<<KubeFoundry NFS fstab<<<'
+remove_managed_block "${FSTAB}" '# >>>KubeFactory NFS fstab>>>' '# <<<KubeFactory NFS fstab<<<'
 grep -Fq 'UUID=user-root / ext4 defaults 0 1' "${FSTAB}"
 grep -Fq 'UUID=user-data /data ext4 defaults 0 2' "${FSTAB}"
-! grep -Fq 'KubeFoundry NFS fstab' "${FSTAB}"
+! grep -Fq 'KubeFactory NFS fstab' "${FSTAB}"
 
 cat > "${FSTAB}" <<'EOF'
-# >>>KubeFoundry NFS fstab>>>
-10.0.0.10:/srv/share /data/kubefoundry-nfs nfs defaults,_netdev 0 0
-# <<<KubeFoundry NFS fstab<<<
-# >>>KubeFoundry NFS fstab>>>
-10.0.0.10:/srv/share /data/kubefoundry-nfs nfs defaults,_netdev 0 0
-# <<<KubeFoundry NFS fstab<<<
+# >>>KubeFactory NFS fstab>>>
+10.0.0.10:/srv/share /data/kubefactory-nfs nfs defaults,_netdev 0 0
+# <<<KubeFactory NFS fstab<<<
+# >>>KubeFactory NFS fstab>>>
+10.0.0.10:/srv/share /data/kubefactory-nfs nfs defaults,_netdev 0 0
+# <<<KubeFactory NFS fstab<<<
 EOF
-if (remove_managed_block "${FSTAB}" '# >>>KubeFoundry NFS fstab>>>' '# <<<KubeFoundry NFS fstab<<<'); then
+if (remove_managed_block "${FSTAB}" '# >>>KubeFactory NFS fstab>>>' '# <<<KubeFactory NFS fstab<<<'); then
     printf '%s\n' '重复受管标记块未被拒绝' >&2
     exit 1
 fi
-test "$(grep -cF '# >>>KubeFoundry NFS fstab>>>' "${FSTAB}")" -eq 2
+test "$(grep -cF '# >>>KubeFactory NFS fstab>>>' "${FSTAB}")" -eq 2
 
 # 基线恢复只在当前文件仍匹配安装后校验和时执行。
 STATE_DIR="${TMP}/managed-config"
@@ -131,7 +147,7 @@ chmod 0700 "${STATE_DIR}" "${STATE_DIR}/baseline"
 TARGET_CONFIG="${TMP}/containerd.toml"
 BASELINE="${STATE_DIR}/baseline/containerd.config"
 printf '%s\n' 'original-user-config' > "${BASELINE}"
-printf '%s\n' 'kubefoundry-managed-config' > "${TARGET_CONFIG}"
+printf '%s\n' 'kubefactory-managed-config' > "${TARGET_CONFIG}"
 chmod 0600 "${BASELINE}"
 original_sha=$(sha256sum "${BASELINE}" | awk '{print $1}')
 managed_sha=$(sha256sum "${TARGET_CONFIG}" | awk '{print $1}')

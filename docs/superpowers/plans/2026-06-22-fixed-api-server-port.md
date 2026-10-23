@@ -14,11 +14,11 @@
 
 **Files:**
 - Modify: `web/backend/tests/test_api.py`
-- Modify: `web/backend/kubefoundry/store/db.py`
-- Modify: `web/backend/kubefoundry/store/repository.py`
-- Modify: `web/backend/kubefoundry/installer/context.py`
-- Modify: `web/backend/kubefoundry/config/context.py`
-- Modify: `web/backend/kubefoundry/installer/runtime.py`
+- Modify: `web/backend/kubefactory/store/db.py`
+- Modify: `web/backend/kubefactory/store/repository.py`
+- Modify: `web/backend/kubefactory/installer/context.py`
+- Modify: `web/backend/kubefactory/config/context.py`
+- Modify: `web/backend/kubefactory/installer/runtime.py`
 
 - [ ] **Step 1: 编写失败测试**
 

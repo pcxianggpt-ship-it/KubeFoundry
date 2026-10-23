@@ -2,9 +2,9 @@
 
 #===============================================================================
 # 脚本名称：15-environment-config.sh
-# 功能：使用 KubeFoundry 独立配置文件准备 Kubernetes 节点环境
+# 功能：使用 KubeFactory 独立配置文件准备 Kubernetes 节点环境
 # 执行机器：所有节点执行
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.1.0
 #===============================================================================
 
@@ -14,12 +14,26 @@ source ./managed_config.sh
 log_info "开始环境配置..."
 
 for managed_file in \
-    /etc/systemd/system/kubefoundry-disable-swap.service \
-    /etc/modules-load.d/kubefoundry-k8s.conf \
-    /etc/sysctl.d/99-kubefoundry-k8s.conf \
-    /etc/security/limits.d/99-kubefoundry.conf; do
+    /etc/systemd/system/kubefactory-disable-swap.service \
+    /etc/modules-load.d/kubefactory-k8s.conf \
+    /etc/sysctl.d/99-kubefactory-k8s.conf \
+    /etc/security/limits.d/99-kubefactory.conf; do
     kf_require_owned_or_absent "${managed_file}" || {
-        log_error "配置文件已存在且不属于 KubeFoundry: ${managed_file}"
+        log_error "配置文件已存在且不属于 KubeFactory: ${managed_file}"
+        exit 1
+    }
+done
+
+# 升级后使用新文件名；仅清理带原首行标记的旧文件，防止重复加载旧配置。
+legacy_environment_files=(
+    /etc/systemd/system/kubefoundry-disable-swap.service
+    /etc/modules-load.d/kubefoundry-k8s.conf
+    /etc/sysctl.d/99-kubefoundry-k8s.conf
+    /etc/security/limits.d/99-kubefoundry.conf
+)
+for legacy_file in "${legacy_environment_files[@]}"; do
+    kf_require_owned_or_absent "${legacy_file}" || {
+        log_error "旧环境配置不属于受管文件，拒绝继续升级: ${legacy_file}"
         exit 1
     }
 done
@@ -59,10 +73,10 @@ fi
 
 # 当前安装立即关闭 swap，并通过独立 unit 确保重启后仍关闭。
 swapoff -a
-cat > /etc/systemd/system/kubefoundry-disable-swap.service <<'EOF'
-# Managed by KubeFoundry v0.3.2
+cat > /etc/systemd/system/kubefactory-disable-swap.service <<'EOF'
+# Managed by KubeFactory v0.3.2
 [Unit]
-Description=Disable swap for Kubernetes nodes managed by KubeFoundry
+Description=Disable swap for Kubernetes nodes managed by KubeFactory
 Before=kubelet.service
 
 [Service]
@@ -81,17 +95,17 @@ systemctl disable firewalld >/dev/null 2>&1 || true
 # 移除与离线 containerd 产物冲突的 RPM，不删除用户 Docker 配置或数据。
 yum remove podman containerd -y >/dev/null 2>&1 || true
 
-cat > /etc/modules-load.d/kubefoundry-k8s.conf <<'EOF'
-# Managed by KubeFoundry v0.3.2
+cat > /etc/modules-load.d/kubefactory-k8s.conf <<'EOF'
+# Managed by KubeFactory v0.3.2
 overlay
 br_netfilter
 EOF
-chmod 0644 /etc/modules-load.d/kubefoundry-k8s.conf
+chmod 0644 /etc/modules-load.d/kubefactory-k8s.conf
 modprobe overlay
 modprobe br_netfilter
 
-cat > /etc/sysctl.d/99-kubefoundry-k8s.conf <<'EOF'
-# Managed by KubeFoundry v0.3.2
+cat > /etc/sysctl.d/99-kubefactory-k8s.conf <<'EOF'
+# Managed by KubeFactory v0.3.2
 net.bridge.bridge-nf-call-iptables = 1
 net.bridge.bridge-nf-call-ip6tables = 1
 net.ipv4.ip_forward = 1
@@ -130,7 +144,7 @@ vm.min_free_kbytes = 524288
 fs.file-max = 2097152
 vm.max_map_count = 262144
 EOF
-chmod 0644 /etc/sysctl.d/99-kubefoundry-k8s.conf
+chmod 0644 /etc/sysctl.d/99-kubefactory-k8s.conf
 # procps 最后加载 /etc/sysctl.conf；通过可撤销标记块覆盖旧值，保留用户配置。
 sysctl_block=$(mktemp)
 trap 'rm -f -- "${sysctl_block}"' EXIT
@@ -138,10 +152,17 @@ printf '%s\n' 'net.ipv4.ip_forward = 1' \
     'net.bridge.bridge-nf-call-iptables = 1' \
     'net.bridge.bridge-nf-call-ip6tables = 1' > "${sysctl_block}"
 kf_replace_managed_block /etc/sysctl.conf \
-    '# >>>KubeFoundry sysctl>>>' '# <<<KubeFoundry sysctl<<<' "${sysctl_block}" || {
+    '# >>>KubeFactory sysctl>>>' '# <<<KubeFactory sysctl<<<' "${sysctl_block}" || {
     log_error "无法更新 /etc/sysctl.conf 受管标记块，请检查文件类型和标记完整性"
     exit 1
 }
+if [ -f /etc/systemd/system/kubefoundry-disable-swap.service ]; then
+    systemctl disable --now kubefoundry-disable-swap.service >/dev/null
+fi
+for legacy_file in "${legacy_environment_files[@]}"; do
+    [ ! -e "${legacy_file}" ] || rm -f -- "${legacy_file}"
+done
+
 if ! sysctl --system; then
     log_error "加载 sysctl 配置失败，请检查上方错误"
     exit 1
@@ -157,15 +178,15 @@ for sysctl_key in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables net.bri
     fi
 done
 
-cat > /etc/security/limits.d/99-kubefoundry.conf <<'EOF'
-# Managed by KubeFoundry v0.3.2
+cat > /etc/security/limits.d/99-kubefactory.conf <<'EOF'
+# Managed by KubeFactory v0.3.2
 * soft nofile 65535
 * hard nofile 65535
 EOF
-chmod 0644 /etc/security/limits.d/99-kubefoundry.conf
+chmod 0644 /etc/security/limits.d/99-kubefactory.conf
 
 systemctl daemon-reload
-systemctl enable --now kubefoundry-disable-swap.service >/dev/null
+systemctl enable --now kubefactory-disable-swap.service >/dev/null
 
 log_success "环境配置完成"
-log_info "已配置: DNS 兜底、swap 关闭、防火墙关闭、KubeFoundry 独立 modules/sysctl/limits 配置"
+log_info "已配置: DNS 兜底、swap 关闭、防火墙关闭、KubeFactory 独立 modules/sysctl/limits 配置"

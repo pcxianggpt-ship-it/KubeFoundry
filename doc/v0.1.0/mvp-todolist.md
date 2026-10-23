@@ -1,4 +1,4 @@
-# KubeFoundry MVP TODO List
+# KubeFactory MVP TODO List
 
 更新时间：2026-06-20
 
@@ -17,7 +17,7 @@
 ## 2. P0：MVP 发布阻塞项
 
 - [ ] 修复前端生产构建
-  - 当前执行 `npm run build` 时，Vite/Rollup 报错：输出资源名收到 Windows 绝对路径 `D:/code/KubeFoundry/web/frontend/index.html`。
+  - 当前执行 `npm run build` 时，Vite/Rollup 报错：输出资源名收到 Windows 绝对路径 `D:/code/KubeFactory/web/frontend/index.html`。
   - 检查 `vite.config.js`、Vite root、工作目录和 Windows 路径处理。
   - 验收：在 Windows 开发环境和目标 Linux 构建环境执行 `npm ci && npm run build` 均成功。
 

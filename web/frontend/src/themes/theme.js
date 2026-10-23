@@ -1,6 +1,6 @@
 import { readonly, ref } from 'vue';
 
-export const THEME_STORAGE_KEY = 'kubefoundry.ui-theme';
+export const THEME_STORAGE_KEY = 'kubefactory.ui-theme';
 export const DEFAULT_THEME = 'apple';
 export const THEME_OPTIONS = Object.freeze([
   { value: 'classic', label: '经典版' },
@@ -20,6 +20,13 @@ export function initializeTheme() {
   let stored;
   try {
     stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === null) {
+      // 首次使用新名称时保留原有外观偏好。
+      stored = window.localStorage.getItem('kubefoundry.ui-theme');
+      if (THEME_OPTIONS.some(option => option.value === stored)) {
+        window.localStorage.setItem(THEME_STORAGE_KEY, stored);
+      }
+    }
   } catch { /* 浏览器隐私设置可能禁用本地存储。 */ }
   applyTheme(THEME_OPTIONS.some(option => option.value === stored) ? stored : DEFAULT_THEME);
 }

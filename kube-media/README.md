@@ -1,4 +1,4 @@
-# KubeFoundry 离线介质目录
+# KubeFactory 离线介质目录
 
 本目录由运维人员独立维护，部署 `v0.3.0` 发布包时不会被打包、复制或覆盖。请将 Kubernetes RPM 仓库包、容器运行时、镜像介质以及 Kubemate 组件所需的 Chart、YAML 放入目标管理端的 `${APP_DIR}/kube-media`。
 

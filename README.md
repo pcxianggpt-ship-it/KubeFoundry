@@ -1,4 +1,4 @@
-# KubeFoundry
+# KubeFactory
 
 K8S 集群一键安装工具，支持通过网页流水线完成高可用集群部署。
 
@@ -45,16 +45,16 @@ KF_TARGET_ARCH=aarch64 KF_JAVA_HOME=/opt/jdk-17-x86_64 \
 脚本会运行 Java 与前端测试、构建 JAR，并通过 `jlink` 生成当前架构的精简 Java 17 运行时：
 
 ```text
-dist/kubefoundry-web-v0.3.2-x86_64.tar.gz
-dist/kubefoundry-web-v0.3.2-aarch64.tar.gz
+dist/kubefactory-web-v0.3.2-x86_64.tar.gz
+dist/kubefactory-web-v0.3.2-aarch64.tar.gz
 ```
 
 将匹配服务器架构的压缩包复制到目标 Linux 服务器，在计划安装目录中执行：
 
 ```bash
-tar -xzf kubefoundry-web-v0.3.2-x86_64.tar.gz
-cp kubefoundry-web-v0.3.2-x86_64/deploy.sh .
-sudo bash deploy.sh kubefoundry-web-v0.3.2-x86_64.tar.gz
+tar -xzf kubefactory-web-v0.3.2-x86_64.tar.gz
+cp kubefactory-web-v0.3.2-x86_64/deploy.sh .
+sudo bash deploy.sh kubefactory-web-v0.3.2-x86_64.tar.gz
 ```
 
 也可以把发布包内的 `deploy.sh` 与压缩包放到独立部署目录后执行。服务默认监听 `10001`，程序位于当前目录的 `app`，双架构 Helm 位于 `tools/helm-amd` 与 `tools/helm-arm`，H2 数据、主密钥和任务数据位于 `data`，日志位于 `logs`。组件 Chart、YAML 和 Kubernetes 离线介质位于独立维护的 `kube-media`；发布包不会携带或覆盖该目录，重复部署会保留 `kube-media`、`data` 和 `logs`。完整说明见 [v0.3.2 部署手册](doc/v0.3.2/部署手册.md)和[使用手册](doc/v0.3.2/使用手册.md)。
@@ -176,7 +176,7 @@ paths:
 ## 项目结构
 
 ```
-KubeFoundry/
+KubeFactory/
 ├── config/
 │   └── cluster.yaml                 # 集群配置文件
 ├── doc/
@@ -277,9 +277,9 @@ MIT License
 
 ## 联系方式
 
-- 项目地址：https://github.com/yourusername/KubeFoundry
-- 问题反馈：https://github.com/yourusername/KubeFoundry/issues
+- 项目地址：https://github.com/yourusername/KubeFactory
+- 问题反馈：https://github.com/yourusername/KubeFactory/issues
 
 ---
 
-**KubeFoundry Team**
+**KubeFactory Team**

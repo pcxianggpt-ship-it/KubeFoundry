@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from kubefoundry.installer import runner
-from kubefoundry.store.db import init_db
-from kubefoundry.store.repository import Repository
+from kubefactory.installer import runner
+from kubefactory.store.db import init_db
+from kubefactory.store.repository import Repository
 
 
 class RunnerTestCase(unittest.TestCase):
@@ -15,7 +15,7 @@ class RunnerTestCase(unittest.TestCase):
         self.old_db_path = os.environ.get("KF_DB_PATH")
         self.old_data_dir = os.environ.get("KF_DATA_DIR")
         os.environ["KF_DATA_DIR"] = self.temp_dir
-        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefoundry.db")
+        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefactory.db")
         init_db()
         with Repository() as repo:
             self.cluster = repo.create_cluster(
@@ -98,7 +98,7 @@ class RunnerTestCase(unittest.TestCase):
         plan = [self.step("first"), self.step("second")]
 
         with patch(
-            "kubefoundry.installer.runner._run_step", return_value=False
+            "kubefactory.installer.runner._run_step", return_value=False
         ) as run_step:
             runner._run_install_job(self.job["id"], self.context, plan)
 
@@ -115,7 +115,7 @@ class RunnerTestCase(unittest.TestCase):
             "stderr": "",
         }
         with patch(
-            "kubefoundry.installer.runner._run_step_on_node",
+            "kubefactory.installer.runner._run_step_on_node",
             return_value=result,
         ) as run_node:
             ok = runner._run_step(
@@ -131,7 +131,7 @@ class RunnerTestCase(unittest.TestCase):
 
     def test_parallel_worker_exception_marks_step_failed(self):
         with patch(
-            "kubefoundry.installer.runner._run_step_on_node",
+            "kubefactory.installer.runner._run_step_on_node",
             side_effect=RuntimeError("parallel worker crashed"),
         ):
             ok = runner._run_step(
@@ -159,7 +159,7 @@ class RunnerTestCase(unittest.TestCase):
             ]
         }
         with patch(
-            "kubefoundry.installer.runner.run_ssh",
+            "kubefactory.installer.runner.run_ssh",
             return_value=(0, "kubeadm join 10.0.0.10:6443\n", ""),
         ):
             runner._collect_step_outputs(
@@ -178,7 +178,7 @@ class RunnerTestCase(unittest.TestCase):
             ]
         }
         with patch(
-            "kubefoundry.installer.runner.copy_path_to_node",
+            "kubefactory.installer.runner.copy_path_to_node",
             return_value=(0, "", ""),
         ) as copy_path:
             result = runner._copy_step_resources(
@@ -200,10 +200,10 @@ class RunnerTestCase(unittest.TestCase):
         remote_path = "/tmp/k8s/02.container_runtime"
 
         with patch(
-            "kubefoundry.installer.ssh.run_ssh",
+            "kubefactory.installer.ssh.run_ssh",
             return_value=(0, "", ""),
         ), patch(
-            "kubefoundry.installer.ssh.scp_to_node",
+            "kubefactory.installer.ssh.scp_to_node",
             return_value=(0, "", ""),
         ) as scp:
             result = runner.copy_path_to_node(
@@ -229,7 +229,7 @@ class RunnerTestCase(unittest.TestCase):
             step_row = repo.create_job_step(self.job["id"], step)
 
         with patch(
-            "kubefoundry.installer.runner.run_ssh",
+            "kubefactory.installer.runner.run_ssh",
             side_effect=RuntimeError("ssh exploded"),
         ):
             result = runner._run_step_on_node(
@@ -274,10 +274,10 @@ class RunnerTestCase(unittest.TestCase):
             step_row = repo.create_job_step(self.job["id"], step)
 
         with patch(
-            "kubefoundry.installer.runner.check_cluster_health",
+            "kubefactory.installer.runner.check_cluster_health",
             return_value=(0, "cluster health check passed\n", ""),
         ) as check_health, patch(
-            "kubefoundry.installer.runner.scp_to_node"
+            "kubefactory.installer.runner.scp_to_node"
         ) as scp:
             result = runner._run_step_on_node(
                 self.job["id"],
@@ -306,13 +306,13 @@ class RunnerTestCase(unittest.TestCase):
             return real_makedirs(path, *args, **kwargs)
 
         with patch(
-            "kubefoundry.installer.runner.os.makedirs",
+            "kubefactory.installer.runner.os.makedirs",
             side_effect=require_exist_ok,
         ), patch(
-            "kubefoundry.installer.runner.run_ssh",
+            "kubefactory.installer.runner.run_ssh",
             return_value=(0, "", ""),
         ), patch(
-            "kubefoundry.installer.runner.scp_to_node",
+            "kubefactory.installer.runner.scp_to_node",
             return_value=(0, "", ""),
         ):
             result = runner._run_step_on_node(

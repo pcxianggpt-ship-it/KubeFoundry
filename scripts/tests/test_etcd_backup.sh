@@ -14,7 +14,7 @@ cat > "${BIN}/systemctl" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${KF_ETCD_SYSTEMCTL_LOG}"
 case "$*" in
-  *"show kubefoundry-etcd-backup.service --property Result --value"*) printf 'success\n' ;;
+  *"show kubefactory-etcd-backup.service --property Result --value"*) printf 'success\n' ;;
 esac
 exit 0
 EOF
@@ -55,13 +55,13 @@ export -f log_info log_success log_warn log_error
 
 bash "${ROOT}/scripts/steps/phase3_ecosystem/44-setup-etcd-backup.sh"
 
-backup_script="${SYSTEM_ROOT}/usr/local/libexec/kubefoundry-etcd-backup.sh"
-service_unit="${SYSTEM_ROOT}/etc/systemd/system/kubefoundry-etcd-backup.service"
-timer_unit="${SYSTEM_ROOT}/etc/systemd/system/kubefoundry-etcd-backup.timer"
-backup_dir="${SYSTEM_ROOT}/var/backups/kubefoundry/etcd"
+backup_script="${SYSTEM_ROOT}/usr/local/libexec/kubefactory-etcd-backup.sh"
+service_unit="${SYSTEM_ROOT}/etc/systemd/system/kubefactory-etcd-backup.service"
+timer_unit="${SYSTEM_ROOT}/etc/systemd/system/kubefactory-etcd-backup.timer"
+backup_dir="${SYSTEM_ROOT}/var/backups/kubefactory/etcd"
 
 for target in "${backup_script}" "${service_unit}" "${timer_unit}"; do
-    [ "$(head -n 1 "${target}")" = '# Managed by KubeFoundry v0.3.2' ]
+    [ "$(head -n 1 "${target}")" = '# Managed by KubeFactory v0.3.2' ]
 done
 grep -Fq 'OnCalendar=*-*-* 02:10:00' "${timer_unit}"
 grep -Fq "ExecStart=/bin/bash ${backup_script}" "${service_unit}"
@@ -77,23 +77,23 @@ for second in 01 02 03 04 05 06 07 08 09; do
     KF_ETCD_BACKUP_TIMESTAMP="20260829T1200${second}Z" bash "${backup_script}"
 done
 
-[ "$(find "${backup_dir}" -maxdepth 1 -type f -name 'kubefoundry-etcd-*.db' | wc -l)" -eq 7 ]
-[ ! -e "${backup_dir}/kubefoundry-etcd-20260829T120001Z.db" ]
-[ ! -e "${backup_dir}/kubefoundry-etcd-20260829T120002Z.db" ]
-[ -e "${backup_dir}/kubefoundry-etcd-20260829T120009Z.db" ]
+[ "$(find "${backup_dir}" -maxdepth 1 -type f -name 'kubefactory-etcd-*.db' | wc -l)" -eq 7 ]
+[ ! -e "${backup_dir}/kubefactory-etcd-20260829T120001Z.db" ]
+[ ! -e "${backup_dir}/kubefactory-etcd-20260829T120002Z.db" ]
+[ -e "${backup_dir}/kubefactory-etcd-20260829T120009Z.db" ]
 grep -Fqx 'user-owned' "${backup_dir}/do-not-delete.txt"
 bash "${ROOT}/scripts/verify/phase3_ecosystem/verify-44-setup-etcd-backup.sh"
 
 grep -q 'etcdctl --endpoints=https://127.0.0.1:2379' "${KF_ETCD_KUBECTL_LOG}"
 ! grep -q 'exec etcd-cp-a -c etcd -- env ' "${KF_ETCD_KUBECTL_LOG}"
 grep -q 'etcdctl --write-out=json snapshot status' "${KF_ETCD_KUBECTL_LOG}"
-[ -z "$(find "${KF_ETCD_HOST_DATA_DIR}" -maxdepth 1 -name '.kubefoundry-etcd-*' -print -quit)" ]
-grep -q 'enable --now kubefoundry-etcd-backup.timer' "${KF_ETCD_SYSTEMCTL_LOG}"
-grep -q 'start kubefoundry-etcd-backup.service' "${KF_ETCD_SYSTEMCTL_LOG}"
+[ -z "$(find "${KF_ETCD_HOST_DATA_DIR}" -maxdepth 1 -name '.kubefactory-etcd-*' -print -quit)" ]
+grep -q 'enable --now kubefactory-etcd-backup.timer' "${KF_ETCD_SYSTEMCTL_LOG}"
+grep -q 'start kubefactory-etcd-backup.service' "${KF_ETCD_SYSTEMCTL_LOG}"
 
 printf '# user file\n' > "${service_unit}"
 if bash "${ROOT}/scripts/steps/phase3_ecosystem/44-setup-etcd-backup.sh" >/dev/null 2>&1; then
-    printf '未拒绝非 KubeFoundry 所有的 etcd systemd unit\n' >&2
+    printf '未拒绝非 KubeFactory 所有的 etcd systemd unit\n' >&2
     exit 1
 fi
 

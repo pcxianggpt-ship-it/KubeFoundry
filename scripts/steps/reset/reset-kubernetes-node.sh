@@ -2,8 +2,8 @@
 
 #===============================================================================
 # 脚本名称：reset-kubernetes-node.sh
-# 功能：仅清理 KubeFoundry 管理的 Kubernetes 节点数据
-# 作者：KubeFoundry Team
+# 功能：仅清理 KubeFactory 管理的 Kubernetes 节点数据
+# 作者：KubeFactory Team
 # 版本：0.2.1
 #===============================================================================
 
@@ -76,7 +76,9 @@ has_role() {
 managed_block_exists() {
     local file="$1"
     local begin_marker="$2"
-    [ -f "${file}" ] && [ ! -L "${file}" ] && grep -qF -- "${begin_marker}" "${file}"
+    [ -f "${file}" ] && [ ! -L "${file}" ] \
+        && { grep -qF -- "${begin_marker}" "${file}" \
+            || grep -qF -- "${begin_marker//KubeFactory/KubeFoundry}" "${file}"; }
 }
 
 validate_managed_block() {
@@ -85,12 +87,13 @@ validate_managed_block() {
     local end_marker="$3"
 
     awk -v begin="${begin_marker}" -v end="${end_marker}" '
-        $0 == begin {
+        { line = $0; gsub(/KubeFoundry/, "KubeFactory", line) }
+        line == begin {
             if (inside || ++blocks > 1) exit 21
             inside = 1
             next
         }
-        $0 == end {
+        line == end {
             if (!inside) exit 22
             inside = 0
         }
@@ -107,14 +110,15 @@ remove_managed_block() {
     [ -e "${file}" ] || return 0
     [ -f "${file}" ] && [ ! -L "${file}" ] || fail "拒绝修改非普通文件或符号链接: ${file}"
     managed_block_exists "${file}" "${begin_marker}" || return 0
-    temporary=$(mktemp "${file}.kubefoundry.XXXXXX") || fail "无法创建系统配置临时文件: ${file}"
+    temporary=$(mktemp "${file}.kubefactory.XXXXXX") || fail "无法创建系统配置临时文件: ${file}"
     if ! validate_managed_block "${file}" "${begin_marker}" "${end_marker}"; then
         rm -f -- "${temporary}"
         fail "受管标记块不完整或重复，拒绝修改系统配置: ${file}"
     fi
     awk -v begin="${begin_marker}" -v end="${end_marker}" '
-        $0 == begin { inside = 1; next }
-        $0 == end { inside = 0; next }
+        { line = $0; gsub(/KubeFoundry/, "KubeFactory", line) }
+        line == begin { inside = 1; next }
+        line == end { inside = 0; next }
         !inside { print }
     ' "${file}" > "${temporary}"
     if ! chmod --reference="${file}" "${temporary}"; then
@@ -134,8 +138,9 @@ remove_managed_block() {
 managed_nfs_mount_points() {
     local fstab_file="$1"
     awk '
-        $0 == "# >>>KubeFoundry NFS fstab>>>" { inside = 1; next }
-        $0 == "# <<<KubeFoundry NFS fstab<<<" { inside = 0; next }
+        { line = $0; gsub(/KubeFoundry/, "KubeFactory", line) }
+        line == "# >>>KubeFactory NFS fstab>>>" { inside = 1; next }
+        line == "# <<<KubeFactory NFS fstab<<<" { inside = 0; next }
         inside && $0 !~ /^[[:space:]]*#/ && NF >= 2 { print $2 }
     ' "${fstab_file}"
 }
@@ -145,8 +150,8 @@ cleanup_managed_nfs() {
     local exports_file="/etc/exports"
     local mount_point
 
-    if managed_block_exists "${fstab_file}" '# >>>KubeFoundry NFS fstab>>>'; then
-        validate_managed_block "${fstab_file}" '# >>>KubeFoundry NFS fstab>>>' '# <<<KubeFoundry NFS fstab<<<' \
+    if managed_block_exists "${fstab_file}" '# >>>KubeFactory NFS fstab>>>'; then
+        validate_managed_block "${fstab_file}" '# >>>KubeFactory NFS fstab>>>' '# <<<KubeFactory NFS fstab<<<' \
             || fail "受管标记块不完整或重复，拒绝卸载 NFS 挂载"
         while IFS= read -r mount_point; do
             [[ "${mount_point}" == /* && "${mount_point}" != / && "${mount_point}" != *$'\n'* \
@@ -158,13 +163,13 @@ cleanup_managed_nfs() {
                     || fail "无法卸载受管 NFS 挂载点: ${mount_point}"
             fi
         done < <(managed_nfs_mount_points "${fstab_file}")
-        remove_managed_block "${fstab_file}" '# >>>KubeFoundry NFS fstab>>>' '# <<<KubeFoundry NFS fstab<<<'
+        remove_managed_block "${fstab_file}" '# >>>KubeFactory NFS fstab>>>' '# <<<KubeFactory NFS fstab<<<'
     fi
 
-    if managed_block_exists "${exports_file}" '# >>>KubeFoundry NFS exports>>>'; then
-        validate_managed_block "${exports_file}" '# >>>KubeFoundry NFS exports>>>' '# <<<KubeFoundry NFS exports<<<' \
+    if managed_block_exists "${exports_file}" '# >>>KubeFactory NFS exports>>>'; then
+        validate_managed_block "${exports_file}" '# >>>KubeFactory NFS exports>>>' '# <<<KubeFactory NFS exports<<<' \
             || fail "受管标记块不完整或重复，拒绝刷新 NFS exports"
-        remove_managed_block "${exports_file}" '# >>>KubeFoundry NFS exports>>>' '# <<<KubeFoundry NFS exports<<<'
+        remove_managed_block "${exports_file}" '# >>>KubeFactory NFS exports>>>' '# <<<KubeFactory NFS exports<<<'
         command -v exportfs >/dev/null 2>&1 || fail "缺少 exportfs，无法安全刷新 NFS exports"
         exportfs -ra || fail "无法刷新 NFS exports"
     fi
@@ -174,7 +179,10 @@ managed_file_is_owned() {
     local target="$1"
     [ ! -e "${target}" ] && [ ! -L "${target}" ] && return 1
     [ -f "${target}" ] && [ ! -L "${target}" ] || fail "受管配置不是普通文件: ${target}"
-    [ "$(head -n 1 "${target}")" = '# Managed by KubeFoundry v0.3.2' ]
+    case "$(head -n 1 "${target}")" in
+        '# Managed by KubeFactory v0.3.2'|'# Managed by KubeFoundry v0.3.2') return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 require_owned_or_absent() {
@@ -204,7 +212,13 @@ manifest_target_allowed() {
 }
 
 managed_state_dir() {
-    printf '%s\n' /var/lib/kubefoundry/managed-config
+    local current=/var/lib/kubefactory/managed-config legacy=/var/lib/kubefoundry/managed-config
+    if [ -e "${legacy}" ] || [ -L "${legacy}" ]; then
+        [ ! -e "${current}" ] && [ ! -L "${current}" ] || fail "新旧受管配置目录同时存在，请先核对基线"
+        printf '%s\n' "${legacy}"
+    else
+        printf '%s\n' "${current}"
+    fi
 }
 
 preflight_replacement_manifest() {
@@ -235,7 +249,7 @@ preflight_replacement_manifest() {
             [ "$(readlink -m -- "$(dirname "${target}")")" = "$(dirname "${target}")" ] \
                 || fail "外部仓库配置目录包含符号链接: ${target}"
             if [ -e "${target}" ]; then
-                [ "$(head -n 1 "${target}")" = '# Managed by KubeFoundry external registry v0.3.3' ] \
+                [[ "$(head -n 1 "${target}")" =~ ^\#\ Managed\ by\ (KubeFactory|KubeFoundry)\ external\ registry\ v0\.3\.3$ ]] \
                     || fail "外部仓库受管标记缺失: ${target}"
             fi
         elif [[ "${key}" = containerd.external.* ]]; then
@@ -297,7 +311,7 @@ restore_replacement_manifest() {
             continue
         fi
         [ "${current}" = "${original}" ] && continue
-        temporary="$(dirname "${target}")/.kubefoundry-restore-${key}.$$"
+        temporary="$(dirname "${target}")/.kubefactory-restore-${key}.$$"
         install -m "${mode}" "${backup}" "${temporary}" || fail "无法恢复受管配置: ${target}"
         chown "${uid}:${gid}" "${temporary}" || { rm -f -- "${temporary}"; fail "无法恢复配置属主: ${target}"; }
         mv -f -- "${temporary}" "${target}" || { rm -f -- "${temporary}"; fail "无法原子恢复受管配置: ${target}"; }
@@ -334,7 +348,7 @@ cleanup_managed_buildkit() {
     done
     if [ "${#created_units[@]}" -gt 0 ]; then
         systemctl disable "${created_units[@]}" \
-            || fail "无法清除 KubeFoundry 新建 BuildKit 单元的自启，拒绝继续清理节点"
+            || fail "无法清除 KubeFactory 新建 BuildKit 单元的自启，拒绝继续清理节点"
     fi
     return 0
 }
@@ -345,12 +359,19 @@ preflight_managed_configuration() {
         /etc/yum.repos.d/k8s.repo \
         /etc/yum.repos.d/k8s-http.repo \
         /etc/modules-load.d/kubefoundry-k8s.conf \
+        /etc/modules-load.d/kubefactory-k8s.conf \
         /etc/sysctl.d/99-kubefoundry-k8s.conf \
+        /etc/sysctl.d/99-kubefactory-k8s.conf \
         /etc/security/limits.d/99-kubefoundry.conf \
+        /etc/security/limits.d/99-kubefactory.conf \
         /etc/systemd/system/kubefoundry-disable-swap.service \
+        /etc/systemd/system/kubefactory-disable-swap.service \
         /etc/systemd/system/kubefoundry-etcd-backup.service \
+        /etc/systemd/system/kubefactory-etcd-backup.service \
         /etc/systemd/system/kubefoundry-etcd-backup.timer \
-        /usr/local/libexec/kubefoundry-etcd-backup.sh; do
+        /etc/systemd/system/kubefactory-etcd-backup.timer \
+        /usr/local/libexec/kubefoundry-etcd-backup.sh \
+        /usr/local/libexec/kubefactory-etcd-backup.sh; do
         require_owned_or_absent "${target}"
     done
     if [ -n "${KF_REGISTRY_IP:-}" ]; then
@@ -358,13 +379,15 @@ preflight_managed_configuration() {
     fi
     require_owned_or_absent /etc/containerd/certs.d/registry:5000/hosts.toml
     for block in \
-        '/etc/hosts|# >>>KubeFoundry>>>|# <<<KubeFoundry<<<' \
-        '/etc/sysctl.conf|# >>>KubeFoundry sysctl>>>|# <<<KubeFoundry sysctl<<<' \
-        '/etc/fstab|# >>>KubeFoundry NFS fstab>>>|# <<<KubeFoundry NFS fstab<<<' \
-        '/etc/exports|# >>>KubeFoundry NFS exports>>>|# <<<KubeFoundry NFS exports<<<'; do
+        '/etc/hosts|# >>>KubeFactory>>>|# <<<KubeFactory<<<' \
+        '/etc/sysctl.conf|# >>>KubeFactory sysctl>>>|# <<<KubeFactory sysctl<<<' \
+        '/etc/fstab|# >>>KubeFactory NFS fstab>>>|# <<<KubeFactory NFS fstab<<<' \
+        '/etc/exports|# >>>KubeFactory NFS exports>>>|# <<<KubeFactory NFS exports<<<'; do
         IFS='|' read -r target begin end <<< "${block}"
         if [ -f "${target}" ] && { grep -qF -- "${begin}" "${target}" \
-                || grep -qF -- "${end}" "${target}"; }; then
+                || grep -qF -- "${end}" "${target}" \
+                || grep -qF -- "${begin//KubeFactory/KubeFoundry}" "${target}" \
+                || grep -qF -- "${end//KubeFactory/KubeFoundry}" "${target}"; }; then
             [ ! -L "${target}" ] || fail "受管标记块文件不能是符号链接: ${target}"
             validate_managed_block "${target}" "${begin}" "${end}" \
                 || fail "受管标记块不完整或重复: ${target}"
@@ -378,18 +401,28 @@ cleanup_managed_configuration() {
     systemctl disable --now kubefoundry-etcd-backup.timer >/dev/null 2>&1 || true
     systemctl stop kubefoundry-etcd-backup.service >/dev/null 2>&1 || true
     systemctl disable --now kubefoundry-disable-swap.service >/dev/null 2>&1 || true
-    remove_managed_block /etc/hosts '# >>>KubeFoundry>>>' '# <<<KubeFoundry<<<'
-    remove_managed_block /etc/sysctl.conf '# >>>KubeFoundry sysctl>>>' '# <<<KubeFoundry sysctl<<<'
+    systemctl disable --now kubefactory-etcd-backup.timer >/dev/null 2>&1 || true
+    systemctl stop kubefactory-etcd-backup.service >/dev/null 2>&1 || true
+    systemctl disable --now kubefactory-disable-swap.service >/dev/null 2>&1 || true
+    remove_managed_block /etc/hosts '# >>>KubeFactory>>>' '# <<<KubeFactory<<<'
+    remove_managed_block /etc/sysctl.conf '# >>>KubeFactory sysctl>>>' '# <<<KubeFactory sysctl<<<'
     for target in \
         /etc/yum.repos.d/k8s.repo \
         /etc/yum.repos.d/k8s-http.repo \
         /etc/modules-load.d/kubefoundry-k8s.conf \
+        /etc/modules-load.d/kubefactory-k8s.conf \
         /etc/sysctl.d/99-kubefoundry-k8s.conf \
+        /etc/sysctl.d/99-kubefactory-k8s.conf \
         /etc/security/limits.d/99-kubefoundry.conf \
+        /etc/security/limits.d/99-kubefactory.conf \
         /etc/systemd/system/kubefoundry-disable-swap.service \
+        /etc/systemd/system/kubefactory-disable-swap.service \
         /etc/systemd/system/kubefoundry-etcd-backup.service \
+        /etc/systemd/system/kubefactory-etcd-backup.service \
         /etc/systemd/system/kubefoundry-etcd-backup.timer \
-        /usr/local/libexec/kubefoundry-etcd-backup.sh; do
+        /etc/systemd/system/kubefactory-etcd-backup.timer \
+        /usr/local/libexec/kubefoundry-etcd-backup.sh \
+        /usr/local/libexec/kubefactory-etcd-backup.sh; do
         remove_owned_file "${target}"
     done
     if [ -n "${KF_REGISTRY_IP:-}" ]; then
@@ -462,6 +495,8 @@ log_info "开始清理 Kubernetes 节点: ${KF_NODE_HOSTNAME}"
 preflight_managed_configuration
 systemctl disable --now kubefoundry-etcd-backup.timer >/dev/null 2>&1 || true
 systemctl stop kubefoundry-etcd-backup.service >/dev/null 2>&1 || true
+systemctl disable --now kubefactory-etcd-backup.timer >/dev/null 2>&1 || true
+systemctl stop kubefactory-etcd-backup.service >/dev/null 2>&1 || true
 cleanup_managed_nfs
 kubeadm reset -f || fail "kubeadm reset 执行失败"
 systemctl stop kubelet || true

@@ -44,7 +44,7 @@ describe('AppShell', () => {
       }
     });
 
-    expect(wrapper.text()).toContain('KubeFoundry');
+    expect(wrapper.text()).toContain('KubeFactory');
     expect(wrapper.text()).toContain('集群配置');
     expect(wrapper.text()).toContain('集群安装');
     expect(wrapper.text()).toContain('集群恢复及重置');

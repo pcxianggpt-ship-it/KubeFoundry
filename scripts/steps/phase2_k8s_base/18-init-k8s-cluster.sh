@@ -4,7 +4,7 @@
 # 脚本名称：18-init-k8s-cluster.sh
 # 功能：初始化K8S集群（自动生成cluster.yaml，支持单栈/双栈）
 # 执行机器：仅在k8sc1（第一个控制节点）上执行
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 # 环境变量依赖（由 exec_script_on_single_node 注入）：
 #   K8S_VERSION       - K8S版本
@@ -62,7 +62,7 @@ mkdir -p /tmp/k8s
 kubelet_config="$(mktemp)"
 trap 'rm -f "${kubelet_config}"' EXIT
 {
-    printf '%s\n' '# Managed by KubeFoundry v0.3.2'
+    printf '%s\n' '# Managed by KubeFactory v0.3.2'
     printf "KUBELET_EXTRA_ARGS='--root-dir=%s'\n" "${KUBELET_ROOT}"
 } > "${kubelet_config}"
 kf_install_replacement "${kubelet_config}" /etc/sysconfig/kubelet kubelet.sysconfig 0644 || {

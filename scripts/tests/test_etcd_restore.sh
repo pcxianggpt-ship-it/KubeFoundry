@@ -6,13 +6,13 @@ if [ "$(id -u)" != 0 ]; then
     printf 'SKIP: etcd restore fixture requires local root ownership checks\n'
     exit 0
 fi
-TMP=$(mktemp -d /tmp/kubefoundry-restore-test.XXXXXXXXXX)
+TMP=$(mktemp -d /tmp/kubefactory-restore-test.XXXXXXXXXX)
 trap 'result=$?; if [ "$result" -ne 0 ]; then cat "$TMP/result.log" >&2; tail -30 "$KF_TEST_LOG" >&2; fi; rm -rf -- "$TMP"; exit "$result"' EXIT
 mkdir "$TMP/bin"
 ln -s "$ROOT/tools/yq_linux_amd64" "$TMP/bin/yq"
 export PATH="$TMP/bin:$PATH"
 export KF_RESTORE_HOSTNAME=cp-a KF_RESTORE_NODE_NAMES=cp-a,worker-a
-export KF_RESTORE_K8S_VERSION=1.30.14 KF_RESTORE_BACKUP_ID=kubefoundry-etcd-20261016T010203Z.db
+export KF_RESTORE_K8S_VERSION=1.30.14 KF_RESTORE_BACKUP_ID=kubefactory-etcd-20261016T010203Z.db
 export KF_RESTORE_JOB_ID=101 KF_RESTORE_ACTION=restore
 export KF_TEST_LOG="$TMP/operations.log"
 export KF_TEST_STATE="$TMP/state"
@@ -143,11 +143,11 @@ fixture() {
     for component in etcd kube-apiserver kube-controller-manager kube-scheduler; do
         touch "$KF_TEST_STATE/$component.running"
     done
-    mkdir -p "$KF_SYSTEM_ROOT"/{etc/kubernetes/manifests,etc/kubernetes/pki/etcd,var/lib/kubelet,proc/4321,var/backups/kubefoundry/etcd,run,tools}
+    mkdir -p "$KF_SYSTEM_ROOT"/{etc/kubernetes/manifests,etc/kubernetes/pki/etcd,var/lib/kubelet,proc/4321,var/backups/kubefactory/etcd,run,tools}
     mkdir -p "$KF_RESTORE_ETCD_DATA_DIR"
     printf '/usr/local/bin/kubelet\0--config=/var/lib/kubelet/config.yaml\0' > "$KF_SYSTEM_ROOT/proc/4321/cmdline"
     printf 'staticPodPath: /etc/kubernetes/manifests\n' > "$KF_SYSTEM_ROOT/var/lib/kubelet/config.yaml"
-    chmod 0700 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+    chmod 0700 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
     cp "$TMP/bin/etcdutl" "$KF_RESTORE_ETCDUTL"
     printf 'original-data\n' > "$KF_RESTORE_ETCD_DATA_DIR/original"
     touch "$KF_SYSTEM_ROOT/etc/kubernetes/admin.conf"
@@ -182,7 +182,7 @@ spec:
       hostPath:
         path: $KF_RESTORE_ETCD_DATA_DIR
 EOF
-    local backup="$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd/$KF_RESTORE_BACKUP_ID"
+    local backup="$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd/$KF_RESTORE_BACKUP_ID"
     printf 'fixture-snapshot\n' > "$backup"
     printf '{"revision":42}\n' > "$backup.status.json"
     export KF_RESTORE_SHA256
@@ -204,7 +204,7 @@ unchanged() {
 fixture listing
 KF_RESTORE_ACTION=list restore
 grep -Eq '__KF_BACKUP__.*\|42\|[0-9a-f]{64}\|verified' "$TMP/result.log"
-printf 'corruption' >> "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd/$KF_RESTORE_BACKUP_ID"
+printf 'corruption' >> "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd/$KF_RESTORE_BACKUP_ID"
 KF_RESTORE_ACTION=list restore
 grep -Fq '|invalid' "$TMP/result.log"
 if restore; then exit 1; fi
@@ -219,6 +219,30 @@ if KF_TEST_TOOL_VERSION=3.5.16 restore; then exit 1; fi
 unchanged
 if KF_TEST_RESTORE_FAIL=1 restore; then exit 1; fi
 unchanged
+
+# 旧名称和目录的快照仍可列出及恢复；同名双副本必须拒绝且不暂停控制面。
+fixture legacy_backup
+new_backup="$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
+legacy_backup="$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+mkdir -p "$(dirname "$legacy_backup")"
+mv -- "$new_backup" "$legacy_backup"
+current_id="$KF_RESTORE_BACKUP_ID"
+export KF_RESTORE_BACKUP_ID="${current_id/kubefactory/kubefoundry}"
+for suffix in '' .status.json .sha256; do mv -- "$legacy_backup/$current_id$suffix" "$legacy_backup/$KF_RESTORE_BACKUP_ID$suffix"; done
+printf '%s  %s\n' "$KF_RESTORE_SHA256" "$KF_RESTORE_BACKUP_ID" > "$legacy_backup/$KF_RESTORE_BACKUP_ID.sha256"
+KF_RESTORE_ACTION=list restore
+grep -Fq "__KF_BACKUP__$KF_RESTORE_BACKUP_ID|" "$TMP/result.log"
+KF_RESTORE_ACTION=preflight restore
+unchanged
+restore
+[ -f "$KF_SYSTEM_ROOT/run/kubefoundry-etcd-backup.lock" ]
+fixture legacy_duplicate
+mkdir -p "$KF_SYSTEM_ROOT/var/backups/kubefoundry"
+cp -a "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd" "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+if KF_RESTORE_ACTION=list restore; then exit 1; fi
+if restore; then exit 1; fi
+unchanged
+export KF_RESTORE_BACKUP_ID="$current_id"
 
 for home_mode in 0700 0755; do
     fixture "login_home_$home_mode" home/app1/k8s_install
@@ -243,7 +267,7 @@ KF_RESTORE_ACTION=preflight restore
 unchanged
 if KF_TEST_ETCD_FAIL=1 restore; then exit 1; fi
 grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = rolled_back ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = rolled_back ]
 
 fixture untrusted_home home/app1/k8s_install
 chown 1000 "$KF_SYSTEM_ROOT/home/app1"
@@ -270,10 +294,10 @@ export KF_SSH_LOGIN_UID=1000
 if restore; then exit 1; fi
 unchanged
 chown 0 "$KF_RESTORE_ETCD_DATA_DIR"
-chown 1000 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+chown 1000 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
 if restore; then exit 1; fi
 unchanged
-chown 0 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd"
+chown 0 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
 chown 1000 "$KF_SYSTEM_ROOT/etc/kubernetes/pki/etcd"
 if restore; then exit 1; fi
 unchanged
@@ -347,7 +371,7 @@ fixture success
 restore
 grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
 grep -Fxq original-data "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101/original"
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/result")" = success ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/result")" = success ]
 [ -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml" ]
 grep -q 'etcdutl snapshot restore .*--bump-revision=1000000000000 --mark-compacted' "$KF_TEST_LOG"
 [ "$(grep -n 'etcdutl snapshot restore ' "$KF_TEST_LOG" | tail -1 | cut -d: -f1)" \
@@ -357,9 +381,9 @@ fixture rollback
 if KF_TEST_ETCD_FAIL=1 restore; then exit 1; fi
 grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
 [ -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml" ]
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/result")" = failed ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/result")" = failed ]
 grep -q 'systemctl start kubelet' "$KF_TEST_LOG"
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = rolled_back ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = rolled_back ]
 
 fixture api_exposed
 if KF_TEST_HEALTH_FAIL=1 restore; then exit 1; fi
@@ -367,33 +391,33 @@ grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
 grep -Fxq original-data "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101/original"
 [ ! -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml" ]
 [ ! -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/kube-apiserver.yaml" ]
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = manual_required ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = manual_required ]
 grep -Fq 'API 已开放后发生失败' "$TMP/result.log"
-! grep -q 'systemctl start kubefoundry-etcd-backup.timer' "$KF_TEST_LOG"
+! grep -q 'systemctl start kubefactory-etcd-backup.timer' "$KF_TEST_LOG"
 
 fixture worker_not_ready
 if KF_TEST_NODE_NOT_READY=1 restore; then exit 1; fi
-grep -Fq 'API 已就绪，但原拓扑中仍有节点未 Ready' "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/health.txt"
+grep -Fq 'API 已就绪，但原拓扑中仍有节点未 Ready' "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/health.txt"
 grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
 
 fixture signal_before_api
 if KF_TEST_ETCD_TERM=1 restore; then exit 1; fi
 grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
 [ -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml" ]
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = rolled_back ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = rolled_back ]
 
 fixture signal_after_api
 if KF_TEST_API_TERM=1 restore; then exit 1; fi
 grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
 grep -Fxq original-data "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101/original"
 [ ! -f "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml" ]
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = manual_required ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = manual_required ]
 
 fixture kubelet_stuck
 if KF_TEST_KUBELET_STUCK=1 restore; then exit 1; fi
 grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
 [ ! -e "${KF_RESTORE_ETCD_DATA_DIR}.before-restore-101" ]
-[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefoundry/restore/job-101/recovery")" = manual_required ]
+[ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = manual_required ]
 
 fixture cannot_stop
 if KF_TEST_STILL_RUNNING=1 restore; then exit 1; fi

@@ -42,7 +42,7 @@ const entries = computed(() => props.nodes.map((node) => {
   if (username === 'root' || !/^[a-z_][a-z0-9_-]{0,31}$/.test(username)) return entry;
   return {
     ...entry,
-    file: `/etc/sudoers.d/zz-kubefoundry-${username}`,
+    file: `/etc/sudoers.d/zz-kubefactory-${username}`,
     rules: `Defaults:${username} !requiretty\n${username} ALL=(ALL:ALL) NOPASSWD: ALL`
   };
 }));

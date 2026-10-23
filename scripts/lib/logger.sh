@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：logger.sh
 # 功能：日志输出函数库
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -12,7 +12,7 @@
 _LOGGER_LOADED=1
 
 # 日志文件路径
-LOG_FILE="${LOG_FILE:-/tmp/kubefoundry_install.log}"
+LOG_FILE="${LOG_FILE:-/tmp/kubefactory_install.log}"
 
 # 日志颜色定义
 readonly COLOR_RESET='\033[0m'
@@ -236,7 +236,7 @@ log_node() {
 # 函数：init_log()
 # 功能：初始化日志文件
 # 参数：
-#   $1 - 日志文件路径（可选，默认使用 /tmp/kubefoundry_install.log）
+#   $1 - 日志文件路径（可选，默认使用 /tmp/kubefactory_install.log）
 # 返回值：
 #   无
 #===============================================================================
@@ -258,7 +258,7 @@ init_log() {
     LOG_FILE="$log_path"
 
     # 写入日志头
-    _log_write "=== KubeFoundry 安装日志 ==="
+    _log_write "=== KubeFactory 安装日志 ==="
     _log_write "开始时间: $(_log_timestamp)"
     _log_write "集群名称: $(get_cluster_name 2>/dev/null || 'unknown')"
     _log_write "K8S 版本: $(get_k8s_version 2>/dev/null || 'unknown')"

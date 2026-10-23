@@ -4,7 +4,7 @@
 # 脚本名称：verify-33-install-elasticsearch.sh
 # 功能：验证Elasticsearch安装
 # 执行机器：管理节点（远程验证主控制节点）
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 

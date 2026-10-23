@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：31-install-kubemate-ui.sh
 # 功能：在主控节点安装 Kubemate 管理组件
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.1
 #===============================================================================
 
@@ -108,16 +108,16 @@ done <<< "${crd_resources}"
 # KMRole 使用与手动安装一致的客户端 apply，避免服务端字段合并改变 rights。
 kubectl apply -f "${resource_manifest}"
 kubectl label --overwrite -f "${resource_manifest}" \
-    app.kubernetes.io/managed-by=kubefoundry \
-    "kubefoundry.io/component-group=${KF_COMPONENT_GROUP_KEY:-kubemate}"
+    app.kubernetes.io/managed-by=kubefactory \
+    "kubefactory.io/component-group=${KF_COMPONENT_GROUP_KEY:-kubemate}"
 # ConfigMap 使用 subPath 挂载；配置内容变化时需更新 Pod 才会加载新值。
 config_checksum=$(sha256sum "${resource_manifest}" | awk '{print $1}')
 kubectl patch deployment kubemate-appx --namespace "${kubemate_namespace}" --type=merge \
-    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubefoundry.io/config-sha256\":\"${config_checksum}\"}}}}}"
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubefactory.io/config-sha256\":\"${config_checksum}\"}}}}}"
 kubectl apply -f "${publish_manifest}"
 kubectl label --overwrite -f "${publish_manifest}" \
-    app.kubernetes.io/managed-by=kubefoundry \
-    "kubefoundry.io/component-group=${KF_COMPONENT_GROUP_KEY:-kubemate}"
+    app.kubernetes.io/managed-by=kubefactory \
+    "kubefactory.io/component-group=${KF_COMPONENT_GROUP_KEY:-kubemate}"
 kubectl get daemonset log-download --namespace "${kubemate_namespace}" >/dev/null
 kubectl rollout status daemonset/log-download --namespace "${kubemate_namespace}" \
     --timeout="${KF_ROLLOUT_TIMEOUT:-10m}"

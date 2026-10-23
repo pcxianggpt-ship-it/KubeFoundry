@@ -11,10 +11,10 @@ source "${PROJECT_ROOT}/scripts/lib/managed_config.sh"
 
 environment_script="${PROJECT_ROOT}/scripts/steps/phase2_k8s_base/15-environment-config.sh"
 for managed_path in \
-    /etc/modules-load.d/kubefoundry-k8s.conf \
-    /etc/sysctl.d/99-kubefoundry-k8s.conf \
-    /etc/security/limits.d/99-kubefoundry.conf \
-    /etc/systemd/system/kubefoundry-disable-swap.service; do
+    /etc/modules-load.d/kubefactory-k8s.conf \
+    /etc/sysctl.d/99-kubefactory-k8s.conf \
+    /etc/security/limits.d/99-kubefactory.conf \
+    /etc/systemd/system/kubefactory-disable-swap.service; do
     grep -Fq "${managed_path}" "${environment_script}"
 done
 if grep -Eq '/etc/security/limits\.conf|/etc/sysctl\.d/99-sysctl\.conf' \
@@ -25,15 +25,15 @@ fi
 
 containerd_script="${PROJECT_ROOT}/scripts/steps/phase2_k8s_base/16-install-containerd.sh"
 grep -Fq 'kf_install_replacement' "${containerd_script}"
-grep -Fq '# Managed by KubeFoundry v0.3.2' "${containerd_script}"
+grep -Fq '# Managed by KubeFactory v0.3.2' "${containerd_script}"
 
 target="${TEST_ROOT}/config.toml"
 source_file="${TEST_ROOT}/new.toml"
 printf '%s\n' 'user-original = true' > "${target}"
-printf '%s\n' '# Managed by KubeFoundry v0.3.2' 'managed = true' > "${source_file}"
+printf '%s\n' '# Managed by KubeFactory v0.3.2' 'managed = true' > "${source_file}"
 
 foreign_file="${TEST_ROOT}/foreign.conf"
-printf '%s\n' 'user-content' '# Managed by KubeFoundry v0.3.2' > "${foreign_file}"
+printf '%s\n' 'user-content' '# Managed by KubeFactory v0.3.2' > "${foreign_file}"
 if kf_require_owned_or_absent "${foreign_file}"; then
     printf '[FAIL] 错误接受了非首行所有权标记\n' >&2
     exit 1
@@ -71,14 +71,14 @@ block_file="${TEST_ROOT}/hosts"
 block_content="${TEST_ROOT}/hosts.content"
 printf '%s\n' '127.0.0.1 localhost' > "${block_file}"
 printf '%s\n' '10.0.0.1 cp-a' > "${block_content}"
-kf_replace_managed_block "${block_file}" '# >>>KubeFoundry>>>' '# <<<KubeFoundry<<<' "${block_content}"
-kf_replace_managed_block "${block_file}" '# >>>KubeFoundry>>>' '# <<<KubeFoundry<<<' "${block_content}"
-[ "$(grep -Fxc '# >>>KubeFoundry>>>' "${block_file}")" -eq 1 ]
-[ "$(grep -Fxc '# <<<KubeFoundry<<<' "${block_file}")" -eq 1 ]
+kf_replace_managed_block "${block_file}" '# >>>KubeFactory>>>' '# <<<KubeFactory<<<' "${block_content}"
+kf_replace_managed_block "${block_file}" '# >>>KubeFactory>>>' '# <<<KubeFactory<<<' "${block_content}"
+[ "$(grep -Fxc '# >>>KubeFactory>>>' "${block_file}")" -eq 1 ]
+[ "$(grep -Fxc '# <<<KubeFactory<<<' "${block_file}")" -eq 1 ]
 grep -Fqx '127.0.0.1 localhost' "${block_file}"
 
-printf '%s\n' '# >>>KubeFoundry>>>' >> "${block_file}"
-if kf_replace_managed_block "${block_file}" '# >>>KubeFoundry>>>' '# <<<KubeFoundry<<<' "${block_content}"; then
+printf '%s\n' '# >>>KubeFactory>>>' >> "${block_file}"
+if kf_replace_managed_block "${block_file}" '# >>>KubeFactory>>>' '# <<<KubeFactory<<<' "${block_content}"; then
     printf '[FAIL] 未拒绝不完整的受管标记块\n' >&2
     exit 1
 fi

@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：43-install-redis-sentinel.sh
 # 功能：使用冻结的 Bitnami Chart 离线部署 Redis Sentinel
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -33,11 +33,13 @@ for file in "${chart}" "${values}"; do
     [ -f "${file}" ] || { log_error "Redis 离线介质缺失: ${file}"; exit 1; }
 done
 
-# 旧 release 的数据卷不能通过重命名原地迁移，避免创建第二套 Redis。
-if helm status kubefoundry-redis --namespace "${namespace}" >/dev/null 2>&1; then
-    log_error "检测到旧 Redis release，请先完成数据迁移或重置后再安装新命名版本"
-    exit 1
-fi
+# 兼容识别两个旧品牌 release；数据卷布局无法证明可原地迁移时必须阻断，不能双装。
+for legacy_release in kubefactory-redis kubefoundry-redis; do
+    if helm status "${legacy_release}" --namespace "${namespace}" >/dev/null 2>&1; then
+        log_error "检测到旧 Redis release ${legacy_release}，请先完成数据迁移或重置后再安装新命名版本"
+        exit 1
+    fi
+done
 
 storage_class=${KF_REDIS_STORAGE_CLASS:-localpath}
 [[ "${storage_class}" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] \
@@ -57,12 +59,18 @@ if kubectl get secret "${secret}" --namespace "${namespace}" >/dev/null 2>&1; th
     managed_by=$(kubectl get secret "${secret}" --namespace "${namespace}" \
         -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}')
     component_group=$(kubectl get secret "${secret}" --namespace "${namespace}" \
+        -o jsonpath='{.metadata.labels.kubefactory\.io/component-group}')
+    # 旧品牌 Secret 可以同值复用，不重新生成密码或覆盖已有凭据。
+    legacy_component_group=$(kubectl get secret "${secret}" --namespace "${namespace}" \
         -o jsonpath='{.metadata.labels.kubefoundry\.io/component-group}')
     password_data=$(kubectl get secret "${secret}" --namespace "${namespace}" \
         -o jsonpath='{.data.redis-password}')
-    [ "${managed_by}" = kubefoundry ] && [ "${component_group}" = redis_sentinel ] \
+    { { [ "${managed_by}" = kubefactory ] && [ "${component_group}" = redis_sentinel ]; } \
+        || { [ "${managed_by}" = kubefoundry ] && [ "${legacy_component_group}" = redis_sentinel ]; }; } \
+        && { [ -z "${component_group}" ] || [ "${component_group}" = redis_sentinel ]; } \
+        && { [ -z "${legacy_component_group}" ] || [ "${legacy_component_group}" = redis_sentinel ]; } \
         && [ -n "${password_data}" ] || {
-            log_error "Redis 密码 Secret 已存在但不属于 KubeFoundry 或缺少 redis-password"
+            log_error "Redis 密码 Secret 已存在但不属于 KubeFactory 或缺少 redis-password"
             exit 1
         }
     if [ "${password_data}" != "${configured_password_data}" ]; then
@@ -80,8 +88,8 @@ metadata:
   name: ${secret}
   namespace: ${namespace}
   labels:
-    app.kubernetes.io/managed-by: kubefoundry
-    kubefoundry.io/component-group: redis_sentinel
+    app.kubernetes.io/managed-by: kubefactory
+    kubefactory.io/component-group: redis_sentinel
 type: Opaque
 data:
   redis-password: ${password_data}
@@ -89,7 +97,7 @@ EOF
     unset password_data
     chmod 0600 "${secret_manifest}"
     # kubectl 的失败输出可能包含 Secret 内容，不写入安装日志。
-    if ! kubectl apply --server-side --field-manager=kubefoundry --force-conflicts \
+    if ! kubectl apply --server-side --field-manager=kubefactory --force-conflicts \
             -f "${secret_manifest}" >"${work_dir}/secret-apply.log" 2>&1; then
         log_error "Redis 密码 Secret 创建失败，请检查 Kubernetes API 和资源权限"
         exit 1

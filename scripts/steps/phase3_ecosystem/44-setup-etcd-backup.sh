@@ -2,8 +2,8 @@
 
 #===============================================================================
 # 脚本名称：44-setup-etcd-backup.sh
-# 功能：安装并立即执行 KubeFoundry 受管 etcd systemd 备份单元
-# 作者：KubeFoundry Team
+# 功能：安装并立即执行 KubeFactory 受管 etcd systemd 备份单元
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -24,11 +24,12 @@ if [ -n "${system_root}" ]; then
     system_root=${system_root%/}
 fi
 
-backup_dir="${system_root}/var/backups/kubefoundry/etcd"
-backup_script="${system_root}/usr/local/libexec/kubefoundry-etcd-backup.sh"
-service_unit="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.service"
-timer_unit="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.timer"
+backup_dir="${system_root}/var/backups/kubefactory/etcd"
+backup_script="${system_root}/usr/local/libexec/kubefactory-etcd-backup.sh"
+service_unit="${system_root}/etc/systemd/system/kubefactory-etcd-backup.service"
+timer_unit="${system_root}/etc/systemd/system/kubefactory-etcd-backup.timer"
 kubeconfig="${system_root}/etc/kubernetes/admin.conf"
+# 兼容旧版备份进程；锁名保持稳定，避免升级期间形成两把互不排斥的锁。
 lock_file="${system_root}/run/kubefoundry-etcd-backup.lock"
 etcd_pod=$(KUBECONFIG="${kubeconfig}" kubectl -n kube-system get pods \
     --selector component=etcd --field-selector "spec.nodeName=$(hostname)" \
@@ -53,9 +54,18 @@ etcd_data_container=$(KUBECONFIG="${kubeconfig}" kubectl -n kube-system get pod 
 
 for target in "${backup_script}" "${service_unit}" "${timer_unit}"; do
     kf_require_owned_or_absent "${target}" || {
-        log_error "etcd 备份配置已存在且不属于 KubeFoundry: ${target}"
+        log_error "etcd 备份配置已存在且不属于 KubeFactory: ${target}"
         exit 1
     }
+done
+
+# 只停用通过所有权检查的旧备份单元，旧快照目录原样保留供恢复双读。
+legacy_timer="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.timer"
+legacy_service="${system_root}/etc/systemd/system/kubefoundry-etcd-backup.service"
+for legacy_unit in "${legacy_timer}" "${legacy_service}"; do
+    if [ -e "${legacy_unit}" ] || [ -L "${legacy_unit}" ]; then
+        kf_require_owned_or_absent "${legacy_unit}" || { log_error "旧备份单元不属于受管配置"; exit 1; }
+    fi
 done
 
 [ ! -e "${backup_dir}" ] || { [ -d "${backup_dir}" ] && [ ! -L "${backup_dir}" ]; } || {
@@ -67,7 +77,7 @@ work_dir=$(mktemp -d)
 trap 'rm -rf -- "${work_dir}"' EXIT
 
 cat > "${work_dir}/backup.sh" <<'EOF'
-# Managed by KubeFoundry v0.3.2
+# Managed by KubeFactory v0.3.2
 #!/bin/bash
 set -o errexit -o nounset -o pipefail
 
@@ -124,13 +134,13 @@ timestamp=${KF_ETCD_BACKUP_TIMESTAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
     printf '[ERROR] etcd 备份时间戳格式无效\n' >&2
     exit 1
 }
-filename="kubefoundry-etcd-${timestamp}.db"
+filename="kubefactory-etcd-${timestamp}.db"
 final_snapshot="${backup_dir}/${filename}"
 [ ! -e "${final_snapshot}" ] || {
     printf '[ERROR] 同名 etcd 备份已经存在: %s\n' "${filename}" >&2
     exit 1
 }
-snapshot_name=".kubefoundry-etcd-${timestamp}-$$.db"
+snapshot_name=".kubefactory-etcd-${timestamp}-$$.db"
 remote_snapshot="__ETCD_DATA_CONTAINER__/${snapshot_name}"
 host_snapshot="__ETCD_DATA_HOST__/${snapshot_name}"
 [ ! -e "${host_snapshot}" ] || { printf '[ERROR] etcd 临时快照已存在\n' >&2; exit 1; }
@@ -190,7 +200,7 @@ remote_snapshot=""
 host_snapshot=""
 
 mapfile -t snapshots < <(find "${backup_dir}" -maxdepth 1 -type f \
-    -name 'kubefoundry-etcd-????????T??????Z.db' -printf '%f\n' | sort -r)
+    -name 'kubefactory-etcd-????????T??????Z.db' -printf '%f\n' | sort -r)
 for ((index=retain; index<${#snapshots[@]}; index++)); do
     old="${backup_dir}/${snapshots[index]}"
     rm -f -- "${old}" "${old}.status.json" "${old}.sha256"
@@ -203,9 +213,9 @@ sed -i "s|__BACKUP_DIR__|${backup_dir}|g; s|__KUBECONFIG__|${kubeconfig}|g; s|__
     "${work_dir}/backup.sh"
 
 cat > "${work_dir}/backup.service" <<EOF
-# Managed by KubeFoundry v0.3.2
+# Managed by KubeFactory v0.3.2
 [Unit]
-Description=KubeFoundry etcd snapshot backup
+Description=KubeFactory etcd snapshot backup
 After=kubelet.service
 Wants=kubelet.service
 
@@ -225,14 +235,14 @@ ReadWritePaths=${backup_dir} ${etcd_data_host} /run
 EOF
 
 cat > "${work_dir}/backup.timer" <<'EOF'
-# Managed by KubeFoundry v0.3.2
+# Managed by KubeFactory v0.3.2
 [Unit]
-Description=Run KubeFoundry etcd snapshot backup daily
+Description=Run KubeFactory etcd snapshot backup daily
 
 [Timer]
 OnCalendar=*-*-* 02:10:00
 Persistent=true
-Unit=kubefoundry-etcd-backup.service
+Unit=kubefactory-etcd-backup.service
 
 [Install]
 WantedBy=timers.target
@@ -241,7 +251,7 @@ EOF
 install_managed_file() {
     local source="$1" target="$2" mode="$3" temporary
     mkdir -p "$(dirname "${target}")"
-    temporary="$(dirname "${target}")/.kubefoundry-$(basename "${target}").$$"
+    temporary="$(dirname "${target}")/.kubefactory-$(basename "${target}").$$"
     install -m "${mode}" "${source}" "${temporary}"
     mv -f -- "${temporary}" "${target}"
 }
@@ -252,9 +262,11 @@ install_managed_file "${work_dir}/backup.timer" "${timer_unit}" 0644
 install -d -m 0700 "${backup_dir}"
 
 systemctl daemon-reload
-systemctl enable --now kubefoundry-etcd-backup.timer >/dev/null
-systemctl start kubefoundry-etcd-backup.service
-[ "$(systemctl show kubefoundry-etcd-backup.service --property Result --value)" = success ] || {
+if [ -f "${legacy_timer}" ]; then systemctl disable --now kubefoundry-etcd-backup.timer; fi
+if [ -f "${legacy_service}" ]; then systemctl stop kubefoundry-etcd-backup.service; fi
+systemctl enable --now kubefactory-etcd-backup.timer >/dev/null
+systemctl start kubefactory-etcd-backup.service
+[ "$(systemctl show kubefactory-etcd-backup.service --property Result --value)" = success ] || {
     log_error "首次 etcd 备份服务执行失败"
     exit 1
 }

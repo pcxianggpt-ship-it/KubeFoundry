@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：import-etcd.sh
 # 功能：在隔离容器检查导入快照，或原子登记到固定受管备份目录
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -40,7 +40,17 @@ if [ -n "$root" ]; then safe_dir "$root"; [ "$root" != / ] || fail "测试根目
 [[ "${KF_IMPORT_JOB_ID:-}" =~ ^[1-9][0-9]*$ ]] || fail "导入任务 ID 无效"
 [[ "${KF_IMPORT_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || fail "导入摘要无效"
 [[ "${KF_IMPORT_TOKEN:-}" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || fail "导入标识无效"
-directory="${root}/var/lib/kubefoundry/jobs/$KF_IMPORT_JOB_ID/etcd-restore/tools"
+# 清理必须覆盖两版固定命名；任一版本失败，上层仍保留 cleanup_pending。
+if [ "${KF_IMPORT_ACTION:-}" = cleanup ] && [ -z "${KF_IMPORT_CLEANUP_BRAND:-}" ]; then
+    for product in kubefactory kubefoundry; do
+        KF_IMPORT_CLEANUP_BRAND="$product" bash "$0"
+    done
+    exit 0
+fi
+product=${KF_IMPORT_CLEANUP_BRAND:-kubefactory}
+case "$product" in kubefactory|kubefoundry) ;; *) fail "清理命名标识无效" ;; esac
+[ "$product" = kubefactory ] || [ "${KF_IMPORT_ACTION:-}" = cleanup ] || fail "旧命名仅用于清理"
+directory="${root}/var/lib/$product/jobs/$KF_IMPORT_JOB_ID/etcd-restore/tools"
 if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
     [ "${KF_IMPORT_ACTION:-}" = cleanup ] || fail "导入任务目录不存在"
 else
@@ -49,14 +59,14 @@ else
     flock -n 8 || fail "该导入任务仍在执行，暂不能回收或重复处理"
 fi
 inspect="$directory/inspect.$KF_IMPORT_TOKEN"
-container="kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
+container="$product-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
 cleanup_inspection() {
     local names owner target
     # 查询失败不能当作容器不存在，否则可能删除仍在使用的数据。
     names=$(timeout 30s nerdctl --namespace k8s.io ps -a --format '{{.Names}}') || return 1
     for target in "$container" "$container-version"; do
       if grep -Fxq -- "$target" <<< "$names"; then
-        owner=$(timeout 15s nerdctl --namespace k8s.io container inspect --format '{{ index .Config.Labels "kubefoundry.io/import-id" }}' "$target") || return 1
+        owner=$(timeout 15s nerdctl --namespace k8s.io container inspect --format "{{ index .Config.Labels \"$product.io/import-id\" }}" "$target") || return 1
         [ "$owner" = "$KF_IMPORT_TOKEN" ] || return 1
         timeout 60s nerdctl --namespace k8s.io rm -f "$target" >/dev/null || return 1
         names=$(timeout 30s nerdctl --namespace k8s.io ps -a --format '{{.Names}}') || return 1
@@ -71,10 +81,10 @@ cleanup_inspection() {
 if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
     cleanup_inspection || fail "隔离容器清理未完成，保留目录等待重试"
     # root 原子放置的固定暂存及旧实现留在本任务目录的临时副本。
-    for temporary in "$directory/snapshot.upload" "$directory"/.kubefoundry-upload.*; do
+    for temporary in "$directory/snapshot.upload" "$directory"/."$product"-upload.*; do
         [ -e "$temporary" ] || [ -L "$temporary" ] || continue
         if [ "$temporary" != "$directory/snapshot.upload" ]; then
-            [[ "${temporary##*/}" =~ ^\.kubefoundry-upload\.[A-Za-z0-9]{10}$ ]] || continue
+            [[ "${temporary##*.}" =~ ^[A-Za-z0-9]{10}$ ]] || continue
         fi
         safe_file "$temporary"
         [ "$(stat -c %a -- "$temporary")" = 600 ] || fail "敏感上传暂存权限异常，保留等待核查"
@@ -82,7 +92,7 @@ if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
     done
     login_uid=${KF_SSH_LOGIN_UID:-0}
     [[ "$login_uid" =~ ^(0|[1-9][0-9]{0,9})$ ]] && [ "$login_uid" -le 4294967294 ] || fail "登录 UID 无效"
-    transfer="${root}/tmp/kubefoundry-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
+    transfer="${root}/tmp/$product-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
     if [ -e "$transfer" ] || [ -L "$transfer" ]; then
         safe_dir "${root}/tmp"
         [ -d "$transfer" ] && [ ! -L "$transfer" ] \
@@ -100,10 +110,10 @@ if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
         safe_file "$directory/snapshot.db"
         rm -f -- "$directory/snapshot.db"
     fi
-    backup="${root}/var/backups/kubefoundry/etcd"
+    backup="${root}/var/backups/$product/etcd"
     if [ -d "$backup" ]; then
         safe_dir "$backup"
-        for temporary in "$backup/.kubefoundry-import-$KF_IMPORT_JOB_ID."*; do
+        for temporary in "$backup/.$product-import-$KF_IMPORT_JOB_ID."*; do
             [ -e "$temporary" ] || [ -L "$temporary" ] || continue
             safe_dir "$temporary"
             rm -rf --one-file-system -- "$temporary"
@@ -125,7 +135,7 @@ revision=$(yq -p=json -r '.revision' <<< "$status")
 safe_file "${root}/etc/kubernetes/manifests/etcd.yaml"
 image=$(yq -r '.spec.containers[] | select(.name == "etcd") | .image' "${root}/etc/kubernetes/manifests/etcd.yaml")
 [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]+$ ]] || fail "etcd 镜像无效"
-server=$(timeout 60s nerdctl --namespace k8s.io run --rm --name "$container-version" --label "kubefoundry.io/import-id=$KF_IMPORT_TOKEN" --pull=never --net=none --read-only --cap-drop ALL \
+server=$(timeout 60s nerdctl --namespace k8s.io run --rm --name "$container-version" --label "kubefactory.io/import-id=$KF_IMPORT_TOKEN" --pull=never --net=none --read-only --cap-drop ALL \
     --entrypoint /usr/local/bin/etcd "$image" --version | sed -n 's/^etcd Version: //p')
 tool=$(timeout 15s "$directory/etcdutl" version | sed -n 's/^etcdutl version: //p')
 [[ "$server" =~ ^3\.5\.[0-9]+$ ]] && [ "$server" = "$tool" ] || fail "导入工具必须与当前 etcd 3.5 完全同版本"
@@ -154,7 +164,7 @@ if [ "${KF_IMPORT_ACTION:-}" = inspect ]; then
         --initial-advertise-peer-urls=http://127.0.0.1:12380 > "$inspect/restore.log" 2>&1
     # 不挂载原 etcd 目录，不开放主机端口，不连接业务网络。
     timeout 60s nerdctl --namespace k8s.io run -d --pull=never --net=none --read-only --cap-drop ALL --user=0:0 \
-        --memory=512m --pids-limit=128 --label "kubefoundry.io/import-id=$KF_IMPORT_TOKEN" --name "$container" -v "$inspect/data:/restore:rw" \
+        --memory=512m --pids-limit=128 --label "kubefactory.io/import-id=$KF_IMPORT_TOKEN" --name "$container" -v "$inspect/data:/restore:rw" \
         --entrypoint /usr/local/bin/etcd "$image" --data-dir=/restore --name=kf-import \
         --listen-client-urls=http://127.0.0.1:12379 --advertise-client-urls=http://127.0.0.1:12379 \
         --listen-peer-urls=http://127.0.0.1:12380 --initial-advertise-peer-urls=http://127.0.0.1:12380 \
@@ -178,21 +188,28 @@ if [ "${KF_IMPORT_ACTION:-}" = inspect ]; then
     printf '__KF_CA__'; base64 -w0 "${root}/etc/kubernetes/pki/ca.crt"; printf '\n'
     printf '__KF_REVISION__%s\n' "$revision"
 elif [ "${KF_IMPORT_ACTION:-}" = register ]; then
-    backup="${root}/var/backups/kubefoundry/etcd"
+    backup="${root}/var/backups/kubefactory/etcd"
+    # 旧集群仅升级管理端时，新目录尚不存在；逐级安全创建，不改旧快照。
+    safe_dir "${root}/var/backups"
+    for parent in "${root}/var/backups/kubefactory" "$backup"; do
+        if [ ! -e "$parent" ] && [ ! -L "$parent" ]; then mkdir -m 0700 -- "$parent"; fi
+        safe_dir "$parent"
+    done
     safe_dir "$backup"
     [ "$(stat -c %a -- "$backup")" = 700 ] || fail "备份目录权限必须为 0700"
     safe_dir "${root}/run"
+    # 兼容旧版定时器使用的同一把互斥锁。
     exec 9>"${root}/run/kubefoundry-etcd-backup.lock"
     flock -n 9 || fail "备份或恢复正在运行，请稍后重试导入"
     available=$(df -Pk -- "$backup" | awk 'NR==2 {print $4}')
     [[ "$available" =~ ^[0-9]+$ ]] && (( available * 1024 >= bytes + 16777216 )) || fail "受管备份磁盘空间不足"
     # 管理端先保存登记意图，再发布文件；断连后仍能识别导入来源。
     id=${KF_IMPORT_BACKUP_ID:-}
-    [[ "$id" =~ ^kubefoundry-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || fail "登记标识无效"
+    [[ "$id" =~ ^kubefactory-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || fail "登记标识无效"
     for target in "$backup/$id" "$backup/$id.sha256" "$backup/$id.status.json"; do
         [ ! -e "$target" ] && [ ! -L "$target" ] || fail "登记标识已经存在，禁止覆盖"
     done
-    temporary=$(mktemp -d -- "$backup/.kubefoundry-import-$KF_IMPORT_JOB_ID.XXXXXXXXXX")
+    temporary=$(mktemp -d -- "$backup/.kubefactory-import-$KF_IMPORT_JOB_ID.XXXXXXXXXX")
     published=0
     sha_created=0
     status_created=0
@@ -203,7 +220,7 @@ elif [ "${KF_IMPORT_ACTION:-}" = register ]; then
             if [ "$sha_created" = 1 ]; then rm -f -- "$backup/$id.sha256"; fi
             if [ "$status_created" = 1 ]; then rm -f -- "$backup/$id.status.json"; fi
         fi
-        if [ -d "$temporary" ] && [ ! -L "$temporary" ] && [[ "$temporary" = "$backup/.kubefoundry-import-$KF_IMPORT_JOB_ID."* ]]; then
+        if [ -d "$temporary" ] && [ ! -L "$temporary" ] && [[ "$temporary" = "$backup/.kubefactory-import-$KF_IMPORT_JOB_ID."* ]]; then
             rm -rf --one-file-system -- "$temporary"
         fi
         exit "$result"

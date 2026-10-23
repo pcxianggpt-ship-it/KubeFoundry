@@ -18,8 +18,9 @@ cat > "${TMP}/bin/helm" <<'EOF'
 printf 'helm %s\n' "$*" >> "${KF_LIFECYCLE_TRACE}"
 case "$*" in
     'version --short') printf 'v%s.0.0\n' "${KF_LIFECYCLE_HELM_MAJOR:-3}" ;;
-    'list '*) printf 'redis\n' ;;
-    'get metadata '*) printf '{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":"%s"}}\n' "${KF_LIFECYCLE_GROUP}" ;;
+    'list '*) printf '%s\n' "${KF_LIFECYCLE_RELEASE:-redis}" ;;
+    'get metadata '*) printf '{"labels":{"app.kubernetes.io/managed-by":"%s","%s.io/component-group":"%s"}}\n' \
+        "${KF_LIFECYCLE_BRAND:-kubefactory}" "${KF_LIFECYCLE_BRAND:-kubefactory}" "${KF_LIFECYCLE_GROUP}" ;;
     *) exit 99 ;;
 esac
 EOF
@@ -50,7 +51,7 @@ case "${1:-} ${2:-}" in
             [ "${KF_LIFECYCLE_SCALE_EXIT:-0}" -eq 0 ] || exit "${KF_LIFECYCLE_SCALE_EXIT}"
         else
             [[ "$*" = *'--type=merge'* ]] && [[ "${patch}" = '{"metadata":{"uid":'* ]] \
-                && [[ "${patch}" = *'"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":'* ]] || exit 90
+                && [[ "${patch}" = *'"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefactory","kubefactory.io/component-group":'* ]] || exit 90
             expected_uid=$(printf '%s\n' "${patch}" | sed -n 's/.*"metadata":{"uid":"\([A-Za-z0-9-]*\)"}.*/\1/p')
         fi
         [ -n "${expected_uid}" ] || exit 89
@@ -169,10 +170,10 @@ fixture() {
     cat > "${KF_LIFECYCLE_INVENTORY}" <<'EOF'
 StatefulSet|redis-sentinel|redis-node|sts-1|Helm||redis|redis-sentinel|||||||||||
 Pod|redis-sentinel|redis-node-0|pod-1|||||sts-1,|redis-data-redis-node-0,|||||||||
-Secret|redis-sentinel|redis-auth|secret-1|kubefoundry|redis_sentinel|||||||||||||
+Secret|redis-sentinel|redis-auth|secret-1|kubefactory|redis_sentinel|||||||||||||
 ConfigMap|redis-sentinel|redis-config|config-1|Helm||redis|redis-sentinel|||||||||||
 PersistentVolumeClaim|redis-sentinel|redis-data-redis-node-0|pvc-1|||||||redis||pv-1||||||
-Deployment|redis-sentinel|foreign-app|foreign-1|kubefoundry|other_group|||||||||||||
+Deployment|redis-sentinel|foreign-app|foreign-1|kubefactory|other_group|||||||||||||
 EOF
     printf 'PersistentVolume||pv-1|pv-uid||||||||||redis-sentinel|redis-data-redis-node-0|pvc-1|Delete|openebs.io/local|/shared/openebs/pvc-1\n' > "${KF_LIFECYCLE_PVS}"
 }
@@ -188,6 +189,21 @@ fixture
 KF_LIFECYCLE_HELM_MAJOR=4 bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out"
 ! grep -q '^helm list .*--all' "${KF_LIFECYCLE_TRACE}"
 KF_LIFECYCLE_HELM_MAJOR=4 bash "${ROOT}/scripts/verify/components/verify-uninstall-component.sh" > "${TMP}/verify-out"
+
+# 旧品牌 release、标签及其 UID 子资源可安全卸载，凭据/PVC仍保留。
+fixture
+sed -i -e 's/|redis|redis-sentinel/|kubefoundry-redis|redis-sentinel/g' \
+    -e 's/|kubefactory|redis_sentinel/|kubefoundry|redis_sentinel/g' "${KF_LIFECYCLE_INVENTORY}"
+printf 'Service|redis-sentinel|legacy-direct-service|legacy-service-uid|kubefoundry|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
+if KF_LIFECYCLE_BRAND=kubefoundry KF_LIFECYCLE_RELEASE=kubefoundry-redis \
+    bash "${ROOT}/scripts/verify/components/verify-uninstall-component.sh" > "${TMP}/verify-out" 2>&1; then exit 1; fi
+KF_LIFECYCLE_BRAND=kubefoundry KF_LIFECYCLE_RELEASE=kubefoundry-redis \
+    bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out"
+grep -F 'delete StatefulSet redis-node' "${KF_LIFECYCLE_TRACE}" >/dev/null
+grep -F 'delete Service legacy-direct-service' "${KF_LIFECYCLE_TRACE}" >/dev/null
+! grep -E 'delete (Secret|ConfigMap|PersistentVolume|pvc|namespace|crd)|helm uninstall|delete Deployment foreign-app' "${KF_LIFECYCLE_TRACE}"
+KF_LIFECYCLE_BRAND=kubefoundry KF_LIFECYCLE_RELEASE=kubefoundry-redis \
+    bash "${ROOT}/scripts/verify/components/verify-uninstall-component.sh" > "${TMP}/verify-out"
 
 # 控制器替换 Pod 时，清单中的对象可能在读取身份或更新标签期间消失。
 fixture
@@ -227,7 +243,7 @@ if grep -F 'kubectl delete pvc ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
 for replaced_kind in StatefulSet DaemonSet; do
     fixture
     if [ "${replaced_kind}" = DaemonSet ]; then
-        printf 'DaemonSet|redis-sentinel|redis-extra-daemon|daemon-1|kubefoundry|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
+        printf 'DaemonSet|redis-sentinel|redis-extra-daemon|daemon-1|kubefactory|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
     fi
     if KF_LIFECYCLE_REPLACE_ON_PATCH="${replaced_kind}" bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel clear > "${TMP}/out" 2>&1; then exit 1; fi
     grep -F '模板 UID 条件更新失败' "${TMP}/out" >/dev/null
@@ -312,7 +328,7 @@ if KF_LIFECYCLE_OBSERVED_EXIT=1 bash "${ROOT}/scripts/steps/components/uninstall
 if grep ' delete ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
 
 fixture
-printf 'Job|redis-sentinel|active-extra-job|extra-job|kubefoundry|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
+printf 'Job|redis-sentinel|active-extra-job|extra-job|kubefactory|redis_sentinel||||||||||||||||\n' >> "${KF_LIFECYCLE_INVENTORY}"
 if bash "${ROOT}/scripts/steps/components/uninstall-component.sh" redis_sentinel retain > "${TMP}/out" 2>&1; then exit 1; fi
 grep -F '未结束的 Job' "${TMP}/out" >/dev/null
 if grep -E ' (delete|scale|patch|label) ' "${KF_LIFECYCLE_TRACE}"; then exit 1; fi
@@ -322,13 +338,13 @@ operator_fixture() {
     fixture
     : > "${KF_LIFECYCLE_PVS}"
     cat > "${KF_LIFECYCLE_INVENTORY}" <<'EOF'
-Deployment|kubemate-system|minio-operator|operator-deploy|kubefoundry|storage_observability|||||||||||||||
+Deployment|kubemate-system|minio-operator|operator-deploy|kubefactory|storage_observability|||||||||||||||
 ReplicaSet|kubemate-system|minio-operator-abc|operator-rs|||||operator-deploy,||||||||||||
 Pod|kubemate-system|minio-operator-abc-xyz|operator-pod|||||operator-rs,||||||||||||
-Tenant|kubemate-system|kubemate-minio|tenant-uid|kubefoundry|storage_observability|||||||||||||||
+Tenant|kubemate-system|kubemate-minio|tenant-uid|kubefactory|storage_observability|||||||||||||||
 StatefulSet|kubemate-system|kubemate-minio-pool-0|tenant-sts|||||tenant-uid,||||||||||||
 Pod|kubemate-system|kubemate-minio-pool-0-0|tenant-pod|||||tenant-sts,||||||||||||
-Secret|kubemate-system|tenant-config|tenant-secret|kubefoundry|storage_observability|||||||||||||||
+Secret|kubemate-system|tenant-config|tenant-secret|kubefactory|storage_observability|||||||||||||||
 EOF
 }
 operator_fixture

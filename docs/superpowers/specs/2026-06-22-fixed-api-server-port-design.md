@@ -2,7 +2,7 @@
 
 ## 背景
 
-KubeFoundry 当前允许通过 `network.api_server_port`、Web 集群字段以及运行时环境变量配置 Kubernetes API Server 端口。项目决定取消该配置能力，所有安装流程统一使用 Kubernetes 默认端口 `6443`。
+KubeFactory 当前允许通过 `network.api_server_port`、Web 集群字段以及运行时环境变量配置 Kubernetes API Server 端口。项目决定取消该配置能力，所有安装流程统一使用 Kubernetes 默认端口 `6443`。
 
 ## 目标
 

@@ -1,4 +1,4 @@
-# KubeFoundry Web Wizard v0.1.0 设计文档
+# KubeFactory Web Wizard v0.1.0 设计文档
 
 ## 1. 版本目标
 
@@ -98,12 +98,12 @@ v0.1.0 使用 SQLite。SQLite 的定位是：
 ## 4. 推荐目录结构
 
 ```text
-KubeFoundry/
+KubeFactory/
 ├── web/
 │   ├── backend/
 │   │   ├── app.py
 │   │   ├── requirements.txt
-│   │   └── kubefoundry/
+│   │   └── kubefactory/
 │   │       ├── api/
 │   │       ├── config/
 │   │       ├── installer/
@@ -120,7 +120,7 @@ KubeFoundry/
 │   └── lib/
 ├── config/
 ├── data/
-│   ├── kubefoundry.db
+│   ├── kubefactory.db
 │   └── jobs/
 └── logs/
 ```
@@ -341,7 +341,7 @@ ClusterContext
 每个节点执行前生成运行时变量文件：
 
 ```text
-/tmp/kubefoundry/runtime.env
+/tmp/kubefactory/runtime.env
 ```
 
 示例：
@@ -466,7 +466,7 @@ v0.1.0 可以先支持已有配置中最常见的基础组件开关，其他组�
 建议 v0.1.0 采用“分发后执行”的方式，减少复杂注入逻辑：
 
 ```text
-1. Python 创建 /tmp/kubefoundry/{job_id}/
+1. Python 创建 /tmp/kubefactory/{job_id}/
 2. SCP runtime.env 到远端目录
 3. SCP 当前 step 脚本到远端目录
 4. 远端执行 bash -lc 'source runtime.env && bash step.sh'
@@ -488,7 +488,7 @@ data/jobs/{job_id}/logs/{step_key}/{node_hostname}.log
 远端临时目录：
 
 ```text
-/tmp/kubefoundry/{job_id}/
+/tmp/kubefactory/{job_id}/
 ```
 
 ### 10.3 实时日志
@@ -642,7 +642,7 @@ v0.1.0 页面建议：
 v0.1.0 只做必要改造：
 
 1. 所有新增或修改文件必须使用 LF 换行。
-2. Bash step 脚本支持读取 `/tmp/kubefoundry/runtime.env` 或当前目录下的 `runtime.env`。
+2. Bash step 脚本支持读取 `/tmp/kubefactory/runtime.env` 或当前目录下的 `runtime.env`。
 3. 新变量统一使用 `KF_` 前缀，兼容旧变量名。
 4. step 脚本必须返回明确退出码。
 5. step 脚本继续使用 `log_info`、`log_success`、`log_warn`、`log_error`。

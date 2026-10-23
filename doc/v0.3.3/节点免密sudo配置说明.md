@@ -35,7 +35,7 @@ SSH 登录密码只用于 SSH 认证，不能代替 sudo 免密授权。安装�
 1. 在目标节点以 root 身份编辑独立规则文件；如果文件已存在，保留其中的原有规则：
 
    ```bash
-   visudo -f /etc/sudoers.d/zz-kubefoundry-app
+   visudo -f /etc/sudoers.d/zz-kubefactory-app
    ```
 
    添加并保存：
@@ -50,8 +50,8 @@ SSH 登录密码只用于 SSH 认证，不能代替 sudo 免密授权。安装�
 2. 以 root 设置权限并验证所有配置：
 
    ```bash
-   chown root:root /etc/sudoers.d/zz-kubefoundry-app
-   chmod 0440 /etc/sudoers.d/zz-kubefoundry-app
+   chown root:root /etc/sudoers.d/zz-kubefactory-app
+   chmod 0440 /etc/sudoers.d/zz-kubefactory-app
    visudo -c
    ```
 

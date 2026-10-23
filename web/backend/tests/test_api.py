@@ -5,23 +5,23 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from kubefoundry.api.routes import create_app
-from kubefoundry.installer.context import (
+from kubefactory.api.routes import create_app
+from kubefactory.installer.context import (
     build_cluster_context,
     context_to_yaml_data,
     import_cluster_yaml,
 )
-from kubefoundry.installer.node_test import run_password_ssh
-from kubefoundry.installer.plan import (
+from kubefactory.installer.node_test import run_password_ssh
+from kubefactory.installer.plan import (
     STEP_PLAN,
     resolve_targets,
     validate_selected_plan,
     validate_step_resources,
 )
-from kubefoundry.installer.runtime import render_runtime_env
-from kubefoundry.installer.validator import validate_cluster_context
-from kubefoundry.store.db import init_db
-from kubefoundry.store.repository import Repository
+from kubefactory.installer.runtime import render_runtime_env
+from kubefactory.installer.validator import validate_cluster_context
+from kubefactory.store.db import init_db
+from kubefactory.store.repository import Repository
 
 
 class _FakeProcess(object):
@@ -36,11 +36,11 @@ class _FakeProcess(object):
 
 class ApiTestCase(unittest.TestCase):
     def setUp(self):
-        self.temp_dir = tempfile.mkdtemp(prefix="kubefoundry-test-")
+        self.temp_dir = tempfile.mkdtemp(prefix="kubefactory-test-")
         self.old_db_path = os.environ.get("KF_DB_PATH")
         self.old_data_dir = os.environ.get("KF_DATA_DIR")
         os.environ["KF_DATA_DIR"] = self.temp_dir
-        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefoundry.db")
+        os.environ["KF_DB_PATH"] = os.path.join(self.temp_dir, "kubefactory.db")
         init_db()
         self.app = create_app()
         self.app.config["TESTING"] = True
@@ -346,7 +346,7 @@ class ApiTestCase(unittest.TestCase):
 
     def test_password_ssh_uses_node_user_and_port(self):
         process = _FakeProcess(returncode=0)
-        with patch("kubefoundry.installer.node_test.subprocess.Popen", return_value=process) as popen:
+        with patch("kubefactory.installer.node_test.subprocess.Popen", return_value=process) as popen:
             code, out, err = run_password_ssh(
                 {"ip": "10.0.0.12", "ssh_user": "admin", "ssh_port": 2222},
                 "Secret123!",

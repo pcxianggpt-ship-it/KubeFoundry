@@ -8,8 +8,8 @@ unset KF_PACKAGE_BASH_REEXEC
 
 #===============================================================================
 # 脚本名称：package.sh
-# 功能：构建 KubeFoundry v0.3.3 Java 双架构离线部署包
-# 作者：KubeFoundry Team
+# 功能：构建 KubeFactory v0.3.3 Java 双架构离线部署包
+# 作者：KubeFactory Team
 # 版本：2.0.0
 #===============================================================================
 
@@ -32,14 +32,14 @@ log_error() { printf '[ERROR] %s\n' "$*" >&2; }
 
 show_usage() {
     cat <<'EOF'
-KubeFoundry v0.3.3 Java 离线包构建脚本
+KubeFactory v0.3.3 Java 离线包构建脚本
 
 用法:
   KF_TARGET_ARCH=x86_64 bash package.sh
   KF_TARGET_ARCH=aarch64 bash package.sh
 
 输出:
-  dist/kubefoundry-web-v0.3.3-{x86_64|aarch64}.tar.gz
+  dist/kubefactory-web-v0.3.3-{x86_64|aarch64}.tar.gz
 
 说明:
   使用 JDK 17 构建；交叉构建时通过 KF_TARGET_JDK_HOME 提供真实目标架构 JDK。
@@ -65,7 +65,7 @@ normalize_arch() {
 }
 
 read_version() {
-    sed -n '/<artifactId>kubefoundry-backend<\/artifactId>/{n;s/.*<version>\([^<]*\)<\/version>.*/\1/p;q;}' \
+    sed -n '/<artifactId>kubefactory-backend<\/artifactId>/{n;s/.*<version>\([^<]*\)<\/version>.*/\1/p;q;}' \
         "${PROJECT_ROOT}/web/backend-java/pom.xml"
 }
 
@@ -92,17 +92,17 @@ build_application() {
     local release_dir="$1"
     mkdir -p "${release_dir}/app" "${release_dir}/web"
     if [ "${TEST_MODE}" = "1" ]; then
-        printf 'test jar\n' > "${release_dir}/app/kubefoundry.jar"
-        printf '<!doctype html><html><body>KubeFoundry v0.3.3</body></html>\n' > "${release_dir}/web/index.html"
+        printf 'test jar\n' > "${release_dir}/app/kubefactory.jar"
+        printf '<!doctype html><html><body>KubeFactory v0.3.3</body></html>\n' > "${release_dir}/web/index.html"
         return
     fi
 
     if [ "${USE_PREBUILT}" = "1" ]; then
-        local jar="${PROJECT_ROOT}/web/backend-java/target/kubefoundry-backend-0.3.3.jar"
+        local jar="${PROJECT_ROOT}/web/backend-java/target/kubefactory-backend-0.3.3.jar"
         local web="${PROJECT_ROOT}/web/frontend/dist"
         [ -f "${jar}" ] || { log_error "预构建 JAR 不存在: ${jar}"; return 1; }
         [ -f "${web}/index.html" ] || { log_error "预构建前端不存在: ${web}/index.html"; return 1; }
-        cp "${jar}" "${release_dir}/app/kubefoundry.jar"
+        cp "${jar}" "${release_dir}/app/kubefactory.jar"
         cp -a "${web}/." "${release_dir}/web/"
         return
     fi
@@ -150,8 +150,8 @@ build_application() {
         tar --no-same-owner --no-same-permissions -xf -
     )
     (cd "${frontend_build_dir}" && npm "${npm_ci_args[@]}" && npm test && npm run build)
-    cp "${backend_build_dir}/target/kubefoundry-backend-0.3.3.jar" \
-        "${release_dir}/app/kubefoundry.jar"
+    cp "${backend_build_dir}/target/kubefactory-backend-0.3.3.jar" \
+        "${release_dir}/app/kubefactory.jar"
     cp -a "${frontend_build_dir}/dist/." "${release_dir}/web/"
 }
 
@@ -189,7 +189,7 @@ generate_checksums() {
 
 create_archive() {
     local version="$1"
-    local release_name="kubefoundry-web-v${version}-${TARGET_ARCH}"
+    local release_name="kubefactory-web-v${version}-${TARGET_ARCH}"
     local release_dir="${STAGING_ROOT}/${release_name}"
     local archive="${DIST_DIR}/${release_name}.tar.gz"
     mkdir -p "${release_dir}/scripts" "${DIST_DIR}"

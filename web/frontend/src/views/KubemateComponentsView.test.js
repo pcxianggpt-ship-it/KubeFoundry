@@ -137,6 +137,23 @@ describe('KubemateComponentsView', () => {
     expect(wrapper.get('[data-testid="group-switch-traefik"] input').attributes('disabled')).toBeDefined();
   });
 
+  it('在组件名称后展示介质版本，兼容带 v 前缀和缺少版本的响应', async () => {
+    listComponents.mockResolvedValue({ groups: groups.map(group => ({ ...group,
+      component_versions: { kubemate_ui: '1.30.2.7', traefik: 'v3.3.4', minio: 'RELEASE.2025-04-22T22-12-26Z' }
+    })) });
+    const wrapper = mount(KubemateComponentsView, {
+      props: { clusterId: 42 }, global: { plugins: [ElementPlus] }
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Kubemate UI v1.30.2.7');
+    expect(wrapper.text()).toContain('Traefik v3.3.4');
+    expect(wrapper.text()).not.toContain('Traefik vv');
+    expect(wrapper.text()).toContain('MinIO RELEASE.2025-04-22T22-12-26Z');
+    expect(wrapper.text()).toContain('Loki（版本待确认）');
+    expect(wrapper.text()).toContain('NFS exports');
+    expect(wrapper.text()).not.toContain('NFS exports（版本待确认）');
+  });
+
   it('仅按组件组配置保存，不发送总开关', async () => {
     const wrapper = mount(KubemateComponentsView, {
       props: { clusterId: 42 },

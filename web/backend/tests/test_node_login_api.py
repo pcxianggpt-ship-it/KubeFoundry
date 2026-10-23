@@ -4,9 +4,9 @@ import tempfile
 
 import pytest
 
-from kubefoundry.api.routes import create_app
-from kubefoundry.store.db import init_db
-from kubefoundry.store.repository import Repository
+from kubefactory.api.routes import create_app
+from kubefactory.store.db import init_db
+from kubefactory.store.repository import Repository
 
 
 @pytest.fixture()
@@ -15,7 +15,7 @@ def isolated_env():
     old_db_path = os.environ.get("KF_DB_PATH")
     old_data_dir = os.environ.get("KF_DATA_DIR")
     os.environ["KF_DATA_DIR"] = temp_dir
-    os.environ["KF_DB_PATH"] = os.path.join(temp_dir, "kubefoundry.db")
+    os.environ["KF_DB_PATH"] = os.path.join(temp_dir, "kubefactory.db")
     init_db()
     try:
         yield temp_dir

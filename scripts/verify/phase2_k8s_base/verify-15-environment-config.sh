@@ -7,13 +7,13 @@ for tool in swapon sysctl grep; do
     command -v "${tool}" >/dev/null 2>&1 || { printf '[ERROR] 验证工具不可用: %s\n' "${tool}" >&2; exit 20; }
 done
 for managed_file in \
-    /etc/modules-load.d/kubefoundry-k8s.conf \
-    /etc/sysctl.d/99-kubefoundry-k8s.conf \
-    /etc/security/limits.d/99-kubefoundry.conf \
-    /etc/systemd/system/kubefoundry-disable-swap.service; do
-    [ -f "${managed_file}" ] || missing "KubeFoundry 受管配置不存在: ${managed_file}"
-    grep -Fqx '# Managed by KubeFoundry v0.3.2' "${managed_file}" || \
-        missing "KubeFoundry 受管标记缺失: ${managed_file}"
+    /etc/modules-load.d/kubefactory-k8s.conf \
+    /etc/sysctl.d/99-kubefactory-k8s.conf \
+    /etc/security/limits.d/99-kubefactory.conf \
+    /etc/systemd/system/kubefactory-disable-swap.service; do
+    [ -f "${managed_file}" ] || missing "KubeFactory 受管配置不存在: ${managed_file}"
+    grep -Fqx '# Managed by KubeFactory v0.3.2' "${managed_file}" || \
+        missing "KubeFactory 受管标记缺失: ${managed_file}"
 done
 [ -f /etc/resolv.conf ] || missing "/etc/resolv.conf 不存在或不是普通文件"
 if grep -E '^[[:space:]]*nameserver[[:space:]]+[^[:space:]#;]+' /etc/resolv.conf >/dev/null; then

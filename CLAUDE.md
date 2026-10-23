@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-KubeFoundry 是一个用于自动化部署 Kubernetes 的项目，提供一键安装工具。
+KubeFactory 是一个用于自动化部署 Kubernetes 的项目，提供一键安装工具。
 
 ## 项目架构
 
@@ -16,7 +16,7 @@ KubeFoundry 是一个用于自动化部署 Kubernetes 的项目，提供一键�
 ## 项目结构
 
 ```
-KubeFoundry/
+KubeFactory/
 ├── scripts/                    # 脚本目录
 │   ├── main.sh               # 主入口脚本
 │   ├── lib/                  # 公共函数库
@@ -108,7 +108,7 @@ cat -A file.sh
 #===============================================================================
 # 脚本名称：xxx.sh
 # 功能：xxxx
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 ```

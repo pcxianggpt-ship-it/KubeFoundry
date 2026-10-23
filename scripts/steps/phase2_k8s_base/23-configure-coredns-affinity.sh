@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：23-configure-coredns-affinity.sh
 # 功能：为 CoreDNS 副本追加软反亲和规则，优先跨节点调度
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.1
 #===============================================================================
 
@@ -13,7 +13,7 @@ KUBECTL_BIN="${KUBECTL_BIN:-kubectl}"
 KUBECONFIG_PATH="${KUBECONFIG_PATH:-/etc/kubernetes/admin.conf}"
 NAMESPACE="kube-system"
 DEPLOYMENT="coredns"
-ANNOTATION_KEY="kubefoundry.io/coredns-anti-affinity"
+ANNOTATION_KEY="kubefactory.io/coredns-anti-affinity"
 ANNOTATION_VALUE="v2"
 
 run_kubectl() {
@@ -26,7 +26,7 @@ if ! run_kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}" >/dev/null 2>&
 fi
 
 current_marker=$(run_kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}" \
-    -o jsonpath='{.metadata.annotations.kubefoundry\.io/coredns-anti-affinity}')
+    -o jsonpath='{.metadata.annotations.kubefactory\.io/coredns-anti-affinity}')
 rule='{"weight":100,"podAffinityTerm":{"labelSelector":{"matchExpressions":[{"key":"k8s-app","operator":"In","values":["kube-dns"]}]},"topologyKey":"kubernetes.io/hostname"}}'
 rule_rows=$(run_kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}" -o go-template='{{range $index, $rule := .spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution}}{{printf "%d|" $index}}{{$rule.podAffinityTerm.topologyKey}}{{"|"}}{{range $rule.podAffinityTerm.labelSelector.matchExpressions}}{{.key}}{{"="}}{{.operator}}{{"="}}{{range .values}}{{.}}{{","}}{{end}}{{end}}{{"\n"}}{{end}}')
 matching_indices=()

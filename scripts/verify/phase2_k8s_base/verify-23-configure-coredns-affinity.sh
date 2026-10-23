@@ -14,7 +14,7 @@ kube() {
 }
 
 kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get --raw=/readyz >/dev/null 2>&1 || error "Kubernetes API 验证异常"
-annotation=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get deployment coredns -n kube-system -o jsonpath='{.metadata.annotations.kubefoundry\.io/coredns-anti-affinity}' 2>/dev/null); status=$?
+annotation=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get deployment coredns -n kube-system -o jsonpath='{.metadata.annotations.kubefactory\.io/coredns-anti-affinity}' 2>/dev/null); status=$?
 [ "${status}" -ne 21 ] || exit 21
 [ "${status}" -eq 0 ] || missing "CoreDNS Deployment 不存在"
 [ "${annotation}" = v2 ] || missing "CoreDNS 反亲和标记未就绪"

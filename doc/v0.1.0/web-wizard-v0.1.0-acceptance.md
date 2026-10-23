@@ -1,4 +1,4 @@
-# KubeFoundry Web Wizard v0.1.0 验收记录
+# KubeFactory Web Wizard v0.1.0 验收记录
 
 ## 1. 验收结论
 
@@ -45,9 +45,9 @@ Pod CIDR: 10.244.0.0/16
 Service CIDR: 10.96.0.0/16
 Registry: 192.168.123.139:5000
 安装介质: /root/kube-media
-管理节点项目目录: /root/KubeFoundry-acceptance-<commit>
-验收数据目录: /root/kubefoundry-acceptance-data
-验收 SSH 密钥: /root/.ssh/kubefoundry_acceptance
+管理节点项目目录: /root/KubeFactory-acceptance-<commit>
+验收数据目录: /root/kubefactory-acceptance-data
+验收 SSH 密钥: /root/.ssh/kubefactory_acceptance
 ```
 
 ## 3. 预检查
@@ -80,7 +80,7 @@ Registry: 192.168.123.139:5000
 
 ```text
 安装任务异常: [Errno 17] File exists:
-/root/kubefoundry-acceptance-data/jobs/1/logs/12-setup-k8s-repo
+/root/kubefactory-acceptance-data/jobs/1/logs/12-setup-k8s-repo
 ```
 
 修复后增加目录幂等创建和 future 异常收敛测试。
@@ -167,12 +167,12 @@ registry-ui                           Up 0.0.0.0:5080->80
 远端路径：
 
 ```text
-/root/kubefoundry-acceptance-data/jobs/{job_id}/config_snapshot.json
-/root/kubefoundry-acceptance-data/jobs/{job_id}/cluster.yaml
-/root/kubefoundry-acceptance-data/jobs/{job_id}/logs/job.log
-/root/kubefoundry-acceptance-data/jobs/{job_id}/logs/{step_key}/{hostname}.log
-/root/kubefoundry-acceptance-data/jobs/3/artifacts/control_join
-/root/kubefoundry-acceptance-data/jobs/3/artifacts/worker_join
+/root/kubefactory-acceptance-data/jobs/{job_id}/config_snapshot.json
+/root/kubefactory-acceptance-data/jobs/{job_id}/cluster.yaml
+/root/kubefactory-acceptance-data/jobs/{job_id}/logs/job.log
+/root/kubefactory-acceptance-data/jobs/{job_id}/logs/{step_key}/{hostname}.log
+/root/kubefactory-acceptance-data/jobs/3/artifacts/control_join
+/root/kubefactory-acceptance-data/jobs/3/artifacts/worker_join
 ```
 
 ## 8. 已知限制

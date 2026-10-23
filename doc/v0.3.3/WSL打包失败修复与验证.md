@@ -8,7 +8,7 @@
 java.io.IOException: 导入暂存父目录属主或写权限不安全
 ```
 
-源码位于 `/mnt/d/code/KubeFoundry`，Windows 挂载盘上的后端目录显示为 `0777`。打包脚本虽然使用 Linux 临时目录编译，但原有 `tar -xf -` 在 root 下会恢复归档权限，包括归档中 `.` 对应的构建目录。临时后端目录因此也变成 `0777`，ETCD 快照暂存目录检查拒绝启动，引发多个 Spring 测试上下文初始化失败。
+源码位于 `/mnt/d/code/KubeFactory`，Windows 挂载盘上的后端目录显示为 `0777`。打包脚本虽然使用 Linux 临时目录编译，但原有 `tar -xf -` 在 root 下会恢复归档权限，包括归档中 `.` 对应的构建目录。临时后端目录因此也变成 `0777`，ETCD 快照暂存目录检查拒绝启动，引发多个 Spring 测试上下文初始化失败。
 
 ## 修复内容
 
@@ -33,10 +33,10 @@ java.io.IOException: 导入暂存父目录属主或写权限不安全
 前端构建仍有依赖注释和大文件分块提示，不影响本次构建完成。实际构建验证命令如下，JDK 路径应按构建机配置填写：
 
 ```bash
-cd /mnt/d/code/KubeFoundry
+cd /mnt/d/code/KubeFactory
 KF_TARGET_ARCH=x86_64 \
 KF_JAVA_HOME=/opt/jdk-17.0.17 \
-KF_DIST_DIR=/mnt/d/code/KubeFoundry/dist/v0.3.3-WSL打包修复-20261022 \
+KF_DIST_DIR=/mnt/d/code/KubeFactory/dist/v0.3.3-WSL打包修复-20261022 \
 bash package.sh
 ```
 
@@ -44,13 +44,13 @@ bash package.sh
 
 ```bash
 KF_PACKAGE_SMOKE_PORT=12339 bash scripts/tests/test_java_package_runtime.sh \
-    dist/v0.3.3-WSL打包修复-20261022/kubefoundry-web-v0.3.3-x86_64.tar.gz
+    dist/v0.3.3-WSL打包修复-20261022/kubefactory-web-v0.3.3-x86_64.tar.gz
 ```
 
 本次产物：
 
 ```text
-dist/v0.3.3-WSL打包修复-20261022/kubefoundry-web-v0.3.3-x86_64.tar.gz
+dist/v0.3.3-WSL打包修复-20261022/kubefactory-web-v0.3.3-x86_64.tar.gz
 SHA-256: 1b50eb3bb7688c2762ced866582301682f9369998b095cab3c3c89a8da058e53
 ```
 

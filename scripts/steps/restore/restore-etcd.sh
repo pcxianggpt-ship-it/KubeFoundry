@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：restore-etcd.sh
 # 功能：仅对原单控制节点执行同版本受管 etcd 快照恢复
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
 
@@ -60,7 +60,8 @@ if [ -n "$root" ]; then
     [ "$root" != / ] || fail "测试根目录不能是 /"
     root=${root%/}
 fi
-backup_dir="${root}/var/backups/kubefoundry/etcd"
+backup_dir="${root}/var/backups/kubefactory/etcd"
+backup_dirs=("${backup_dir}" "${root}/var/backups/kubefoundry/etcd")
 manifests="${root}/etc/kubernetes/manifests"
 pki="${root}/etc/kubernetes/pki/etcd"
 kubeconfig="${root}/etc/kubernetes/admin.conf"
@@ -79,7 +80,7 @@ done
 
 validate_backup() {
     local id="$1" expected line actual revision
-    [[ "$id" =~ ^kubefoundry-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || return 1
+    [[ "$id" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || return 1
     for file in "$backup_dir/$id" "$backup_dir/$id.sha256" "$backup_dir/$id.status.json"; do
         (safe_file "$file") >/dev/null 2>&1 || return 1
         [ "$(stat -c %a -- "$file")" = 600 ] || return 1
@@ -97,20 +98,36 @@ validate_backup() {
 }
 
 if [ "$action" = list ]; then
-    [ -e "$backup_dir" ] || exit 0
-    safe_dir "$backup_dir"
-    [ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
-    while IFS= read -r -d '' file; do
-        id=${file##*/}
-        [[ "$id" =~ ^kubefoundry-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || continue
-        if details=$(validate_backup "$id"); then
-            printf '__KF_BACKUP__%s|%s|%s|verified\n' "$id" "$(stat -c %s "$file")" "$details"
-        else
-            printf '__KF_BACKUP__%s|0|0||invalid\n' "$id"
-        fi
-    done < <(find "$backup_dir" -maxdepth 1 -type f -name 'kubefoundry-etcd-*.db' -print0 | sort -zr)
+    declare -A listed=()
+    for backup_dir in "${backup_dirs[@]}"; do
+        [ -e "$backup_dir" ] || [ -L "$backup_dir" ] || continue
+        safe_dir "$backup_dir"
+        [ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
+        while IFS= read -r -d '' file; do
+            id=${file##*/}
+            [[ "$id" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || continue
+            [ -z "${listed[$id]:-}" ] || fail "新旧备份目录存在同名快照，请先核对: $id"
+            listed[$id]=1
+            if details=$(validate_backup "$id"); then
+                printf '__KF_BACKUP__%s|%s|%s|verified\n' "$id" "$(stat -c %s "$file")" "$details"
+            else
+                printf '__KF_BACKUP__%s|0|0||invalid\n' "$id"
+            fi
+        done < <(find "$backup_dir" -maxdepth 1 -type f \( -name 'kubefactory-etcd-*.db' -o -name 'kubefoundry-etcd-*.db' \) -print0 | sort -zr)
+    done
     exit 0
 fi
+
+# 按已校验的快照标识定位目录；旧备份保留原处，禁止猜测同名副本。
+[[ "${KF_RESTORE_BACKUP_ID:-}" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || fail "备份标识无效"
+located=""
+for directory in "${backup_dirs[@]}"; do
+    if [ -e "$directory/$KF_RESTORE_BACKUP_ID" ] || [ -L "$directory/$KF_RESTORE_BACKUP_ID" ]; then
+        [ -z "$located" ] || fail "新旧备份目录存在同名快照，请先核对"
+        located="$directory"
+    fi
+done
+[ -z "$located" ] || backup_dir="$located"
 
 phase preflight
 # UID 由 SSH 会话在提权前验证并注入，不根据 sudo 后的 UID 或目录属主推断。
@@ -294,23 +311,26 @@ if [ "$action" = verify ]; then
 fi
 
 safe_dir "${root}/run"
+# 与旧版定时备份共用锁，避免改名升级期间并行备份与恢复。
 exec 9>"${root}/run/kubefoundry-etcd-backup.lock"
 flock -n 9 || fail "etcd 备份或恢复任务正在运行"
-evidence_parent="${root}/var/backups/kubefoundry/restore"
+evidence_parent="${root}/var/backups/kubefactory/restore"
 [ -e "$evidence_parent" ] || install -d -m 0700 "$evidence_parent"
 safe_dir "$evidence_parent"
 evidence="$evidence_parent/job-$KF_RESTORE_JOB_ID"
 [ ! -e "$evidence" ] && [ ! -L "$evidence" ] || fail "恢复任务已有诊断目录；禁止自动重入"
 mkdir -m 0700 "$evidence"
 mkdir -m 0700 "$evidence/manifests"
-staging=$(mktemp -d -- "$(dirname "$data")/.kubefoundry-etcd-restore.${KF_RESTORE_JOB_ID}.XXXXXXXXXX")
+staging=$(mktemp -d -- "$(dirname "$data")/.kubefactory-etcd-restore.${KF_RESTORE_JOB_ID}.XXXXXXXXXX")
 safe_dir "$staging" work
 old="${data}.before-restore-${KF_RESTORE_JOB_ID}"
 [ ! -e "$old" ] && [ ! -L "$old" ] || fail "原数据保留目录已存在"
 paused=0
 api_exposed=0
-timer_active=0
-if systemctl is-active --quiet kubefoundry-etcd-backup.timer; then timer_active=1; fi
+active_timers=()
+for timer in kubefactory-etcd-backup.timer kubefoundry-etcd-backup.timer; do
+    if systemctl is-active --quiet "$timer"; then active_timers+=("$timer"); fi
+done
 
 finish() {
     local result=$? component recovery_failed=0 quiesce_failed=0
@@ -376,8 +396,8 @@ finish() {
     else
         printf 'success\n' > "$evidence/result"
     fi
-    if [ "$timer_active" = 1 ] && [ "$recovery_failed" = 0 ]; then
-        timeout 60s systemctl start kubefoundry-etcd-backup.timer || :
+    if [ "$recovery_failed" = 0 ]; then
+        for timer in "${active_timers[@]}"; do timeout 60s systemctl start "$timer" || :; done
     fi
     exit "$result"
 }
@@ -398,14 +418,14 @@ new_data=/restore/new
 [ -z "$host_tool" ] || new_data="$staging/new"
 etcd_tool snapshot restore "$snapshot_input" \
     --data-dir="$new_data" --name="$member" --initial-cluster="$cluster" \
-    --initial-advertise-peer-urls="$peer" --initial-cluster-token="kubefoundry-restore-${KF_RESTORE_JOB_ID}" \
+    --initial-advertise-peer-urls="$peer" --initial-cluster-token="kubefactory-restore-${KF_RESTORE_JOB_ID}" \
     --bump-revision=1000000000000 --mark-compacted > "$evidence/restore.txt" 2>&1
 safe_dir "$staging/new/member" work
 [ -s "$staging/new/member/snap/db" ] || fail "新 etcd 数据目录未完整生成；原数据未改动"
 # 暂停前最后一次核对被固定的快照和静态清单。
 [ "$(validate_backup "$KF_RESTORE_BACKUP_ID")" = "$details" ] || fail "恢复准备期间备份发生变化"
 sha256sum --check --strict "$evidence/manifests.sha256" >/dev/null || fail "恢复准备期间静态清单发生变化"
-timeout 60s systemctl stop kubefoundry-etcd-backup.timer
+for timer in "${active_timers[@]}"; do timeout 60s systemctl stop "$timer"; done
 phase pause_static_pods
 paused=1
 timeout 90s systemctl stop kubelet

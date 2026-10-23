@@ -39,7 +39,7 @@ phase3_wait_rollout deployment traefik kubemate-system
 cp "${PROJECT_ROOT}/scripts/lib/phase3.sh" "${TEST_ROOT}/phase3.sh"
 (cd "${TEST_ROOT}" && bash "${PROJECT_ROOT}/scripts/steps/phase3_ecosystem/30-create-namespace.sh")
 
-grep -Fq 'helm upgrade --install traefik ./chart.tgz --namespace kubemate-system --create-namespace --wait --timeout 10m --labels app.kubernetes.io/managed-by=kubefoundry --set image.tag=v1' "${TEST_ROOT}/calls" || fail "Helm 参数顺序错误"
+grep -Fq 'helm upgrade --install traefik ./chart.tgz --namespace kubemate-system --create-namespace --wait --timeout 10m --labels app.kubernetes.io/managed-by=kubefactory --set image.tag=v1' "${TEST_ROOT}/calls" || fail "Helm 参数顺序错误"
 [ "$(phase3_resource_path alloy.config)" = "${KF_COMPONENT_RESOURCE_DIR}/alloy.config" ] || fail "资源路径解析错误"
 if phase3_resource_path ../outside >/dev/null 2>&1; then fail "资源目录越界未拒绝"; fi
 phase3_log_safe 'token=hidden-value' >/dev/null

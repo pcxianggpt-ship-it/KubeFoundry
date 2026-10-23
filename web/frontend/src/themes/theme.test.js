@@ -31,6 +31,16 @@ describe('界面主题偏好', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('classic');
   });
 
+  it('改名后保留旧外观偏好，新名称下的选择优先', () => {
+    localStorage.setItem('kubefoundry.ui-theme', 'classic');
+    initializeTheme();
+    expect(theme.value).toBe('classic');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('classic');
+    setTheme('apple');
+    initializeTheme();
+    expect(theme.value).toBe('apple');
+  });
+
   it('存储被禁用时仍可初始化并即时切换', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });

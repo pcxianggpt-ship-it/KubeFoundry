@@ -35,15 +35,15 @@ sh "${PROJECT_ROOT}/deploy.sh" --help >/dev/null || fail "deploy.sh 不支持 sh
 for arch in x86_64 aarch64; do
     KF_PACKAGE_TEST_MODE=1 KF_TARGET_ARCH="${arch}" KF_DIST_DIR="${DIST_DIR}" \
         bash "${PROJECT_ROOT}/package.sh"
-    package="${DIST_DIR}/kubefoundry-web-v0.3.3-${arch}.tar.gz"
+    package="${DIST_DIR}/kubefactory-web-v0.3.3-${arch}.tar.gz"
     [ -f "${package}" ] || fail "未生成 ${arch} 测试包"
 
     package_list="$(tar -tzf "${package}")"
-    prefix="kubefoundry-web-v0.3.3-${arch}"
+    prefix="kubefactory-web-v0.3.3-${arch}"
     for expected in \
         "${prefix}/runtime/bin/java" \
         "${prefix}/runtime/.architecture" \
-        "${prefix}/app/kubefoundry.jar" \
+        "${prefix}/app/kubefactory.jar" \
         "${prefix}/web/index.html" \
         "${prefix}/tools/helm-amd" \
         "${prefix}/tools/helm-arm" \
@@ -90,7 +90,7 @@ for arch in x86_64 aarch64; do
     (cd "${release}" && sha256sum -c SHA256SUMS >/dev/null) || fail "包内校验和错误"
 done
 
-PACKAGE="${DIST_DIR}/kubefoundry-web-v0.3.3-x86_64.tar.gz"
+PACKAGE="${DIST_DIR}/kubefactory-web-v0.3.3-x86_64.tar.gz"
 DEPLOY_TEMP_DIR="${TEST_ROOT}/deploy temp"
 mkdir -p "${DEPLOY_TEMP_DIR}"
 export TMPDIR="${DEPLOY_TEMP_DIR}"
@@ -115,7 +115,7 @@ printf 'keep\n' > "${TEST_ROOT}/deployment/kube-media/keep.txt"
 [ -z "$(find "${DEPLOY_TEMP_DIR}" -mindepth 1 -print -quit)" ] || fail "成功部署后残留发布包解压目录"
 [ -f "${TEST_ROOT}/deployment/data/keep.txt" ] || fail "重复部署删除了 data 目录"
 [ -x "${TEST_ROOT}/deployment/app/runtime/bin/java" ] || fail "运行时 Java 不可执行"
-[ -f "${TEST_ROOT}/deployment/app/app/kubefoundry.jar" ] || fail "未安装 Java JAR"
+[ -f "${TEST_ROOT}/deployment/app/app/kubefactory.jar" ] || fail "未安装 Java JAR"
 [ -f "${TEST_ROOT}/deployment/app/web/index.html" ] || fail "未安装前端"
 [ -x "${TEST_ROOT}/deployment/tools/helm-amd" ] || fail "未安装 amd64 Helm 介质"
 [ -x "${TEST_ROOT}/deployment/tools/helm-arm" ] || fail "未安装 arm64 Helm 介质"
@@ -131,7 +131,7 @@ printf 'keep\n' > "${TEST_ROOT}/deployment/kube-media/keep.txt"
 [ -f "${TEST_ROOT}/deployment/scripts/verify/reset/verify-reset-kubernetes-node.sh" ] ||
     fail "未安装重置验证脚本"
 
-SERVICE_FILE="${TEST_ROOT}/deployment/logs/kubefoundry-web.service.test"
+SERVICE_FILE="${TEST_ROOT}/deployment/logs/kubefactory-web.service.test"
 [ -f "${SERVICE_FILE}" ] || fail "测试 service 文件未生成"
 grep -Fq "WorkingDirectory=${TEST_ROOT}/deployment/app" "${SERVICE_FILE}" || fail "工作目录错误"
 grep -Fq "Environment=KF_DATA_DIR=${TEST_ROOT}/deployment/data" "${SERVICE_FILE}" || fail "数据目录错误"
@@ -139,7 +139,7 @@ grep -Fq "Environment=KF_LOG_DIR=${TEST_ROOT}/deployment/logs" "${SERVICE_FILE}"
 grep -Fq "Environment=KF_WEB_DIR=${TEST_ROOT}/deployment/app/web" "${SERVICE_FILE}" || fail "前端目录错误"
 grep -Fq "Environment=KF_APP_DIR=${TEST_ROOT}/deployment" "${SERVICE_FILE}" || fail "应用目录错误"
 grep -Fq -- "--server.port=11001" "${SERVICE_FILE}" || fail "自定义端口错误"
-grep -Fq -- "--kubefoundry.project-dir=${TEST_ROOT}/deployment" "${SERVICE_FILE}" || fail "项目目录错误"
+grep -Fq -- "--kubefactory.project-dir=${TEST_ROOT}/deployment" "${SERVICE_FILE}" || fail "项目目录错误"
 grep -Fq '/runtime/bin/java -jar ' "${SERVICE_FILE}" || fail "服务未使用包内 Java"
 
 if KF_DEPLOY_TEST_MODE=1 KF_TEST_HOST_ARCH=aarch64 bash "${PROJECT_ROOT}/deploy.sh" "${PACKAGE}" \
@@ -160,21 +160,21 @@ fi
 
 mkdir -p "${TEST_ROOT}/tampered"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/tampered"
-printf 'tampered\n' >> "${TEST_ROOT}/tampered/kubefoundry-web-v0.3.3-x86_64/app/kubefoundry.jar"
+printf 'tampered\n' >> "${TEST_ROOT}/tampered/kubefactory-web-v0.3.3-x86_64/app/kubefactory.jar"
 tar -czf "${TEST_ROOT}/tampered.tar.gz" -C "${TEST_ROOT}/tampered" \
-    kubefoundry-web-v0.3.3-x86_64
+    kubefactory-web-v0.3.3-x86_64
 if ! (
     cd "${TEST_ROOT}/deployment"
     KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/tampered.tar.gz"
 ) >"${TEST_ROOT}/tampered.log" 2>&1; then
     fail "部署脚本仍拒绝文件内容与校验和不一致的发布包"
 fi
-cmp "${TEST_ROOT}/tampered/kubefoundry-web-v0.3.3-x86_64/app/kubefoundry.jar" \
-    "${TEST_ROOT}/deployment/app/app/kubefoundry.jar" || fail "未部署修改后的文件"
+cmp "${TEST_ROOT}/tampered/kubefactory-web-v0.3.3-x86_64/app/kubefactory.jar" \
+    "${TEST_ROOT}/deployment/app/app/kubefactory.jar" || fail "未部署修改后的文件"
 
-rm "${TEST_ROOT}/tampered/kubefoundry-web-v0.3.3-x86_64/SHA256SUMS"
+rm "${TEST_ROOT}/tampered/kubefactory-web-v0.3.3-x86_64/SHA256SUMS"
 tar -czf "${TEST_ROOT}/without-checksums.tar.gz" -C "${TEST_ROOT}/tampered" \
-    kubefoundry-web-v0.3.3-x86_64
+    kubefactory-web-v0.3.3-x86_64
 if ! (
     cd "${TEST_ROOT}/deployment"
     KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/without-checksums.tar.gz"
@@ -184,11 +184,11 @@ fi
 
 mkdir -p "${TEST_ROOT}/missing-verifier"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/missing-verifier"
-release="${TEST_ROOT}/missing-verifier/kubefoundry-web-v0.3.3-x86_64"
+release="${TEST_ROOT}/missing-verifier/kubefactory-web-v0.3.3-x86_64"
 rm -f "${release}/scripts/verify/reset/verify-reset-kubernetes-node.sh"
 (cd "${release}" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar -czf "${TEST_ROOT}/missing-verifier.tar.gz" -C "${TEST_ROOT}/missing-verifier" \
-    kubefoundry-web-v0.3.3-x86_64
+    kubefactory-web-v0.3.3-x86_64
 if (
     cd "${TEST_ROOT}/deployment"
     KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/missing-verifier.tar.gz"
@@ -201,11 +201,11 @@ grep -Fq '发布包缺少: scripts/verify/reset/verify-reset-kubernetes-node.sh'
 
 mkdir -p "${TEST_ROOT}/missing-helm"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/missing-helm"
-release="${TEST_ROOT}/missing-helm/kubefoundry-web-v0.3.3-x86_64"
+release="${TEST_ROOT}/missing-helm/kubefactory-web-v0.3.3-x86_64"
 rm -f "${release}/tools/helm-arm"
 (cd "${release}" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar -czf "${TEST_ROOT}/missing-helm.tar.gz" -C "${TEST_ROOT}/missing-helm" \
-    kubefoundry-web-v0.3.3-x86_64
+    kubefactory-web-v0.3.3-x86_64
 if (
     cd "${TEST_ROOT}/deployment"
     KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/missing-helm.tar.gz"
@@ -217,10 +217,10 @@ grep -Fq '发布包缺少: tools/helm-arm' "${TEST_ROOT}/missing-helm.log" ||
 
 mkdir -p "${TEST_ROOT}/unsafe-link"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/unsafe-link"
-mkdir -p "${TEST_ROOT}/unsafe-link/kubefoundry-web-v0.3.3-x86_64/web"
-if ln -s /etc/passwd "${TEST_ROOT}/unsafe-link/kubefoundry-web-v0.3.3-x86_64/web/outside-link" 2>/dev/null; then
+mkdir -p "${TEST_ROOT}/unsafe-link/kubefactory-web-v0.3.3-x86_64/web"
+if ln -s /etc/passwd "${TEST_ROOT}/unsafe-link/kubefactory-web-v0.3.3-x86_64/web/outside-link" 2>/dev/null; then
     tar -czf "${TEST_ROOT}/unsafe-link.tar.gz" -C "${TEST_ROOT}/unsafe-link" \
-        kubefoundry-web-v0.3.3-x86_64
+        kubefactory-web-v0.3.3-x86_64
     if (
         cd "${TEST_ROOT}/deployment"
         KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/unsafe-link.tar.gz"

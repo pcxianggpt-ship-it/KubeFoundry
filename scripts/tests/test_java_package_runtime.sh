@@ -39,7 +39,7 @@ mkdir -p "${DATA_DIR}" "${LOG_DIR}"
 
 start_app() {
     KF_DATA_DIR="${DATA_DIR}" KF_LOG_DIR="${LOG_DIR}" KF_WEB_DIR="${RELEASE_DIR}/web" \
-        "${RELEASE_DIR}/runtime/bin/java" -jar "${RELEASE_DIR}/app/kubefoundry.jar" \
+        "${RELEASE_DIR}/runtime/bin/java" -jar "${RELEASE_DIR}/app/kubefactory.jar" \
         --server.port="${PORT}" >"${TEST_ROOT}/application.log" 2>&1 &
     APP_PID=$!
     local ready=0
@@ -69,7 +69,7 @@ cluster_response="$(curl -fsS -X POST -H 'Content-Type: application/json' \
     "http://127.0.0.1:${PORT}/api/clusters")" || fail "创建集群失败"
 cluster_id="$(printf '%s' "${cluster_response}" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')"
 [ -n "${cluster_id}" ] || fail "创建集群响应缺少 id"
-find "${DATA_DIR}" -maxdepth 1 -name 'kubefoundry.mv.db' -type f | grep -q . || fail "H2 数据文件未创建"
+find "${DATA_DIR}" -maxdepth 1 -name 'kubefactory.mv.db' -type f | grep -q . || fail "H2 数据文件未创建"
 
 stop_app
 start_app

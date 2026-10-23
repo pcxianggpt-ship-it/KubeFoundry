@@ -1,4 +1,4 @@
-# KubeFoundry 手动操作手册
+# KubeFactory 手动操作手册
 
 > 基于 `config/cluster.yaml` 配置自动生成，按脚本执行顺序编排。
 >
@@ -97,12 +97,12 @@ hostnamectl set-hostname <主机名>
 ```bash
 cp /etc/hosts /etc/hosts.bak
 
-# 删除旧的 KubeFoundry 标记段（重复执行时）
-sed -i '/^# >>>KubeFoundry>>>/,/^# <<<KubeFoundry<</d' /etc/hosts
+# 删除旧的 KubeFactory 标记段（重复执行时）
+sed -i '/^# >>>KubeFactory>>>/,/^# <<<KubeFactory<</d' /etc/hosts
 
 # 追加集群解析条目
 cat >> /etc/hosts << 'EOF'
-# >>>KubeFoundry>>>
+# >>>KubeFactory>>>
 192.168.123.130    k8sc1    registry
 192.168.123.131     k8sc2
 192.168.123.132     k8sc3
@@ -112,14 +112,14 @@ cat >> /etc/hosts << 'EOF'
 192.168.123.24     k8sw4
 192.168.123.25     k8sw5
 192.168.123.26     k8sw6
-# <<<KubeFoundry<<<
+# <<<KubeFactory<<<
 EOF
 ```
 
 **验证（所有节点）：**
 ```bash
 hostname
-grep -A10 'KubeFoundry' /etc/hosts
+grep -A10 'KubeFactory' /etc/hosts
 ping -c 1 k8sc1 && ping -c 1 k8sw1
 ```
 
@@ -1120,7 +1120,7 @@ cat /etc/hosts | grep k8sc1
 
 使用 Bitnami Redis Chart `28.0.12` 和 Redis/Sentinel `8.10.1`，部署 3 个 Pod，动态选举 1 主 2 从，Sentinel quorum 为 2，每个 Redis Pod 申请一个 `8Gi` PVC。
 
-Pod 名称为 `redis-node-0/1/2`，Helm release 仍为 `kubefoundry-redis`。已有旧名称 `kubefoundry-redis-node-*` 的集群需先备份并迁移数据；修改此配置会改变 StatefulSet 和 PVC 名称，不能直接通过 Helm 升级完成原地重命名。
+Pod 名称为 `redis-node-0/1/2`，Helm release 仍为 `kubefactory-redis`。已有旧名称 `kubefactory-redis-node-*` 的集群需先备份并迁移数据；修改此配置会改变 StatefulSet 和 PVC 名称，不能直接通过 Helm 升级完成原地重命名。
 
 以下命令在主控制节点 k8sc1 上逐条执行，某一步报错时先处理再继续。需要提前安装 Helm、配置 `registry:5000` 镜像仓库和 `nfs-storage` 动态存储类；使用其他存储类时替换下方的 `nfs-storage`。
 
@@ -1161,13 +1161,13 @@ kubectl create namespace redis-sentinel
 read -rsp "请输入 Redis 密码: " REDIS_PASSWORD
 echo
 
-kubectl create secret generic kubefoundry-redis-auth -n redis-sentinel \
+kubectl create secret generic kubefactory-redis-auth -n redis-sentinel \
     --from-file=redis-password=<(printf '%s' "$REDIS_PASSWORD")
 unset REDIS_PASSWORD
 
-kubectl label secret kubefoundry-redis-auth -n redis-sentinel \
-    app.kubernetes.io/managed-by=kubefoundry \
-    kubefoundry.io/component-group=redis_sentinel
+kubectl label secret kubefactory-redis-auth -n redis-sentinel \
+    app.kubernetes.io/managed-by=kubefactory \
+    kubefactory.io/component-group=redis_sentinel
 ```
 
 密码必须非空。已有其他应用的同名 Secret 时先核对来源，不要直接修改其标签或密码。
@@ -1177,19 +1177,19 @@ kubectl label secret kubefoundry-redis-auth -n redis-sentinel \
 直接通过 Helm 参数指定存储类，不修改原始 values 文件：
 
 ```bash
-helm upgrade --install kubefoundry-redis ./redis-28.0.12.tgz \
+helm upgrade --install kubefactory-redis ./redis-28.0.12.tgz \
     -n redis-sentinel -f values-sentinel.yaml \
     --set global.defaultStorageClass=nfs-storage \
     --set master.persistence.storageClass=nfs-storage \
     --set replica.persistence.storageClass=nfs-storage \
-    --labels app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=redis_sentinel \
+    --labels app.kubernetes.io/managed-by=kubefactory,kubefactory.io/component-group=redis_sentinel \
     --wait --timeout 10m --atomic
 ```
 
 **4. 检查安装结果**
 
 ```bash
-helm status kubefoundry-redis -n redis-sentinel
+helm status kubefactory-redis -n redis-sentinel
 kubectl get pods,pvc,service -n redis-sentinel
 kubectl rollout status statefulset/redis-node \
     -n redis-sentinel --timeout=180s
@@ -1209,8 +1209,8 @@ kubectl exec -it redis-node-0 -n redis-sentinel -c sentinel -- \
 在 redis-cli 提示符中逐条输入：
 
 ```text
-SENTINEL CKQUORUM kubefoundry-master
-SENTINEL GET-MASTER-ADDR-BY-NAME kubefoundry-master
+SENTINEL CKQUORUM kubefactory-master
+SENTINEL GET-MASTER-ADDR-BY-NAME kubefactory-master
 QUIT
 ```
 
@@ -1225,15 +1225,15 @@ kubectl exec -it redis-node-0 -n redis-sentinel -c redis -- \
 
 ```text
 ROLE
-SET kubefoundry:manual-check manual-ok EX 300
-GET kubefoundry:manual-check
-DEL kubefoundry:manual-check
+SET kubefactory:manual-check manual-ok EX 300
+GET kubefactory:manual-check
+DEL kubefactory:manual-check
 QUIT
 ```
 
 ROLE 应为 master，SET 返回 OK，GET 返回 manual-ok，DEL 返回 1。
 
-业务客户端使用 Sentinel 模式，集群内发现地址为 `redis.redis-sentinel.svc.cluster.local:26379`，master 名为 `kubefoundry-master`。Redis 和 Sentinel 使用相同密码。master 会变化，客户端应通过 Sentinel 获取 master；集群外客户端还需要能解析和访问返回的 Pod 地址。
+业务客户端使用 Sentinel 模式，集群内发现地址为 `redis.redis-sentinel.svc.cluster.local:26379`，master 名为 `kubefactory-master`。Redis 和 Sentinel 使用相同密码。master 会变化，客户端应通过 Sentinel 获取 master；集群外客户端还需要能解析和访问返回的 Pod 地址。
 
 **6. 故障切换演练（仅验收环境，可选）**
 

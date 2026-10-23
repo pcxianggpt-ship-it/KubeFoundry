@@ -1,7 +1,12 @@
+.kubefactory_progress
 .kubefoundry_progress
 __pycache__/
 *.py[cod]
+data/kubefactory.db
 data/kubefoundry.db
+data/*.mv.db
+data/*.trace.db
+data/secrets/
 data/jobs/
 data/clusters/
 logs/

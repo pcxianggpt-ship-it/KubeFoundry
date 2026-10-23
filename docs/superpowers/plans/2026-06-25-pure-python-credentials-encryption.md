@@ -28,7 +28,7 @@ Expected: FAIL before implementation because tokens do not use `KF1.` and tamper
 ### Task 2: Pure Python Encryption Implementation
 
 **Files:**
-- Modify: `web/backend/kubefoundry/security/credentials.py`
+- Modify: `web/backend/kubefactory/security/credentials.py`
 
 - [ ] **Step 1: Implement key loading**
 

@@ -20,7 +20,8 @@ for argument in "$@"; do
 done
 case "$*" in
   'version --short') printf 'v%s.0.0\n' "${KF_REDIS_HELM_MAJOR:-3}" ;;
-  *"status kubefoundry-redis --namespace redis-sentinel"*) exit "${KF_REDIS_LEGACY_STATUS:-1}" ;;
+  *"status kubefactory-redis --namespace redis-sentinel"*) exit "${KF_REDIS_LEGACY_STATUS:-1}" ;;
+  *"status kubefoundry-redis --namespace redis-sentinel"*) exit "${KF_REDIS_OLD_BRAND_STATUS:-1}" ;;
   *"status redis --namespace redis-sentinel -o json"*)
     printf '%s\n' '{"info":{"status":"deployed"}}' ;;
 esac
@@ -48,8 +49,11 @@ case "${args}" in
     fi
     case "${args}" in
       *"metadata.labels.app"*)
-        [ "${KF_REDIS_SECRET_MODE:-managed}" = unmanaged ] && printf 'other' || printf 'kubefoundry' ;;
-      *"metadata.labels.kubefoundry"*) printf 'redis_sentinel' ;;
+        case "${KF_REDIS_SECRET_MODE:-managed}" in
+          unmanaged) printf 'other' ;; legacy) printf 'kubefoundry' ;; *) printf 'kubefactory' ;;
+        esac ;;
+      *"metadata.labels.kubefactory"*) [ "${KF_REDIS_SECRET_MODE:-managed}" = legacy ] || printf 'redis_sentinel' ;;
+      *"metadata.labels.kubefoundry"*) [ "${KF_REDIS_SECRET_MODE:-managed}" != legacy ] || printf 'redis_sentinel' ;;
       *"data.redis-password"*)
         if [ -f "${KF_REDIS_SECRET_DATA}" ]; then cat "${KF_REDIS_SECRET_DATA}";
         else printf 'c2VjcmV0LXJlZGlzLXZhbHVl'; fi ;;
@@ -137,7 +141,7 @@ for invalid in \
 done
 
 # 缺少本地存储类时不能回退到默认 NFS；旧 release 不能与新 release 并行安装。
-for invalid in KF_REDIS_STORAGE_MISSING=1 KF_REDIS_LEGACY_STATUS=0; do
+for invalid in KF_REDIS_STORAGE_MISSING=1 KF_REDIS_LEGACY_STATUS=0 KF_REDIS_OLD_BRAND_STATUS=0; do
     : > "${KF_REDIS_HELM_LOG}"
     if env "${invalid}" bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh" \
         > "${TMP}/invalid-install.log" 2>&1; then
@@ -147,10 +151,14 @@ for invalid in KF_REDIS_STORAGE_MISSING=1 KF_REDIS_LEGACY_STATUS=0; do
     ! grep -q '^upgrade ' "${KF_REDIS_HELM_LOG}"
 done
 bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh"
+# 兼容旧品牌受管 Secret，同值复用且不重新写入凭据。
+before_secret=$(cat "${KF_REDIS_SECRET_DATA}")
+KF_REDIS_SECRET_MODE=legacy bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh"
+[ "$(cat "${KF_REDIS_SECRET_DATA}")" = "${before_secret}" ]
 
 test -f "${KF_REDIS_RENDERED_VALUES_OK}"
 
-grep -q -- '^upgrade --install redis .*redis-28.0.12.tgz --namespace redis-sentinel .*--atomic .*--labels app.kubernetes.io/managed-by=kubefoundry,kubefoundry.io/component-group=redis_sentinel,kubefoundry.io/media-sha256=' \
+grep -q -- '^upgrade --install redis .*redis-28.0.12.tgz --namespace redis-sentinel .*--atomic .*--labels app.kubernetes.io/managed-by=kubefactory,kubefactory.io/component-group=redis_sentinel,kubefactory.io/media-sha256=' \
     "${KF_REDIS_HELM_LOG}"
 KF_REDIS_HELM_MAJOR=4 bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh"
 grep -q '^upgrade --install redis .*--rollback-on-failure ' "${KF_REDIS_HELM_LOG}"
@@ -225,12 +233,12 @@ unset KF_REDIS_SECRET_APPLY_FAIL
 touch "${KF_REDIS_SECRET_STATE}"
 export KF_REDIS_SECRET_MODE=unmanaged
 if bash "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh" >/dev/null 2>&1; then
-    printf '未拒绝非 KubeFoundry 所有的 Redis Secret\n' >&2
+    printf '未拒绝非 KubeFactory 所有的 Redis Secret\n' >&2
     exit 1
 fi
 ! grep -Eq '/dev/urandom|密码生成' "${ROOT}/scripts/steps/phase3_ecosystem/43-install-redis-sentinel.sh"
 
-! grep -qi 'kubefoundry' "${ROOT}/scripts/verify/phase3_ecosystem/verify-43-install-redis-sentinel.sh"
+! grep -qi 'kubefactory' "${ROOT}/scripts/verify/phase3_ecosystem/verify-43-install-redis-sentinel.sh"
 grep -q '^  existingSecret: redis-auth$' "${MEDIA}/values-sentinel.yaml"
 grep -q '^  masterSet: redis-master$' "${MEDIA}/values-sentinel.yaml"
 grep -q '^architecture: replication$'  "${MEDIA}/values-sentinel.yaml"

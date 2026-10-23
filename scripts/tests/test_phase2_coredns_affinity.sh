@@ -52,7 +52,7 @@ export KF_COREDNS_MARKER=v1
 export KF_COREDNS_RULE_ROWS='0|kubernetes.io/hostname|k8s-app=In=kube-dns,\n1|topology.kubernetes.io/zone|app=In=other,\n2|kubernetes.io/hostname|k8s-app=In=kube-dns,\n'
 bash "${ROOT}/scripts/steps/phase2_k8s_base/23-configure-coredns-affinity.sh"
 grep -Fq '"op":"remove","path":"/spec/template/spec/affinity/podAntiAffinity/preferredDuringSchedulingIgnoredDuringExecution/2"' "${KF_COREDNS_KUBECTL_LOG}"
-grep -Fq 'annotate deployment coredns -n kube-system kubefoundry.io/coredns-anti-affinity=v2 --overwrite' "${KF_COREDNS_KUBECTL_LOG}"
+grep -Fq 'annotate deployment coredns -n kube-system kubefactory.io/coredns-anti-affinity=v2 --overwrite' "${KF_COREDNS_KUBECTL_LOG}"
 grep -Fq 'rollout restart deployment/coredns -n kube-system' "${KF_COREDNS_KUBECTL_LOG}"
 
 : > "${KF_COREDNS_KUBECTL_LOG}"

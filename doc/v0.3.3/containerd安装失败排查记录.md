@@ -23,7 +23,7 @@ Failure
 | `/tmp` 可用空间 | 218652672 字节，约 208.52MiB |
 | `/root/app/kube-media/02.container_runtime` 总大小 | 289987517 字节，约 276.55MiB |
 | 运行时介质目标目录 | `/tmp/k8s/02.container_runtime` 不存在，尚未完成暂存后的特权搬运 |
-| 发布包解压残留 | `/tmp/tmp.*` 下发现 7 份 `kubefoundry-web-v0.3.3-x86_64`，每份约 282MiB，总计约 1.9GiB |
+| 发布包解压残留 | `/tmp/tmp.*` 下发现 7 份 `kubefactory-web-v0.3.3-x86_64`，每份约 282MiB，总计约 1.9GiB |
 | 根文件系统 | 约 32GiB 可用，空间充足 |
 | inode | `/tmp` 仅使用约 1%，不是 inode 耗尽 |
 
@@ -57,15 +57,15 @@ release_dir="$(extract_and_validate_package)"
 
 2026-10-20 经用户授权完成以下操作：
 
-- `deploy.sh` 改为在父进程创建并保存解压目录，再进入校验函数；临时目录使用明确的 `kubefoundry-deploy.*` 前缀。解压命令失败时立即返回失败，退出清理仍能拿到目录。
+- `deploy.sh` 改为在父进程创建并保存解压目录，再进入校验函数；临时目录使用明确的 `kubefactory-deploy.*` 前缀。解压命令失败时立即返回失败，退出清理仍能拿到目录。
 - 在原有打包部署回归中增加成功部署、架构校验失败、截断包解压失败和缺少必要文件失败时的临时目录检查，并覆盖含空格的 TMPDIR。新增断言在旧脚本上复现“成功部署后残留发布包解压目录”；修复后整个 `test_web_package_deploy.sh` 通过，Bash 语法检查通过。
 - 现场先检查没有 pending/running 管理任务、没有正在执行的 `deploy.sh`，再检查已知 7 个目录的真实路径、属主、文件系统、包结构、VERSION 和 ARCHITECTURE；通过进程文件句柄、当前目录、可执行文件与内存映射检查，确认没有进程占用。
 - 备份原 `/root/app/deploy.sh`，验证新脚本语法和摘要后原子替换。现场新脚本 SHA-256 为 `a663456e330a5c3923632eb66cf5ace812c3761fbc7398a2d3881d219dcdf1bd`，与工作区修复文件一致。
 - 仅删除初次排查记录中的 7 个完整发布包解压目录。实际释放 `2063675392` 字节，约 **1.92GiB**；`/tmp` 可用空间由 `218644480` 字节（约 208.52MiB）增至 `2282319872` 字节（约 **2.13GiB**）。
-- `/root/app/data`、`/root/app/kube-media`、`/tmp/k8s`、`/tmp/kubefoundry` 的目录身份保持不变。运行时安装介质总大小仍为 `289987517` 字节。
+- `/root/app/data`、`/root/app/kube-media`、`/tmp/k8s`、`/tmp/kubefactory` 的目录身份保持不变。运行时安装介质总大小仍为 `289987517` 字节。
 - 管理服务 PID 始终为 `110393`，未重启；清理后健康接口仍返回 v0.3.3、status=ok。本次没有重跑任务 12，实际安装恢复需要另以续跑结果验证。
 
-原脚本、检查前快照和清理结果保存在 `/var/backups/kubefoundry/maintenance/deploy-tmp-20261020T064402Z/`，目录权限 0700。源码变更仅针对解压目录清理，保留既有包路径、必要文件、架构和符号链接检查，不重新引入内部 SHA256SUMS 强制校验。
+原脚本、检查前快照和清理结果保存在 `/var/backups/kubefactory/maintenance/deploy-tmp-20261020T064402Z/`，目录权限 0700。源码变更仅针对解压目录清理，保留既有包路径、必要文件、架构和符号链接检查，不重新引入内部 SHA256SUMS 强制校验。
 
 本次修复由主模型完成并执行回归，未追加 Sol 专项复核。
 
@@ -154,7 +154,7 @@ journalctl -u buildkit.socket -u buildkit.service -b -n 100 --no-pager -o cat
 
 ### 8.2 建议实施顺序
 
-1. **补齐重置端生命周期（P0）。** 先完成配置所有权与清单校验；在恢复或删除 BuildKit unit/config 前，同时停止受管的 BuildKit service/socket，并确认停止成功。KubeFoundry 新建的单元还应禁用自启，避免留下 enable 符号链接。任何停止失败都中断重置，保留诊断信息。容器删除仍须在 containerd 停止前完成；BuildKit 应在 containerd 停止及其数据删除前停妥。
+1. **补齐重置端生命周期（P0）。** 先完成配置所有权与清单校验；在恢复或删除 BuildKit unit/config 前，同时停止受管的 BuildKit service/socket，并确认停止成功。KubeFactory 新建的单元还应禁用自启，避免留下 enable 符号链接。任何停止失败都中断重置，保留诊断信息。容器删除仍须在 containerd 停止前完成；BuildKit 应在 containerd 停止及其数据删除前停妥。
 2. **明确基线恢复策略（P0）。** 对安装前不存在的单元，重置后应为未运行、未启用且文件已移除；对安装前已存在、后来被接管的单元，按记录恢复文件和启用状态。是否恢复运行须服从明确的重置契约，不能在依赖数据已删除后盲目启动原服务。清单应记录原始 active/enabled 状态及 service/socket 的对应关系，历史缺少状态的记录不能猜测恢复。
 3. **安装端主动收敛（P0）。** 全量安装仍须兼容旧版本重置后的残留。先预检介质、单元依赖和配置所有权，再停止旧 BuildKit service/socket，安装或替换所需文件，重载 systemd、启动 socket、启动 service，最后检查可用 worker。上一轮补丁已增加启动前的组合停止和诊断输出，但目前停止发生在 unit/config 写入及重载之后，应进一步前移；重置端遗漏仍未修正。
 4. **补齐双向验收（P0）。** 重置验收按“新建单元已清除/原单元已按策略恢复”分别检查文件、运行和启用状态；不能对所有恢复后的用户自有单元一律要求不存在。安装验收除 service active 外，还应检查 `fd://` 对应的 socket 为 listening，使用有超时的 `buildctl debug workers` 确认 API 可用且存在 worker；仅 socket 文件存在不算通过。
@@ -170,7 +170,7 @@ journalctl -u buildkit.socket -u buildkit.service -b -n 100 --no-pager -o cat
 
 - 新增 `cleanup_managed_buildkit`，从已经过前置校验的受管清单中提取 `buildkit.service`、`buildkit.socket`。没有清单或没有这两个单元的记录时，不操作主机的 BuildKit 单元。
 - 在 kubeadm reset 和 kubelet 停止之后、Registry/容器清理及 containerd 停止之前，组合停止已接管的 BuildKit 单元。逐个查询 `ActiveState`，仅接受 `inactive` 或 `failed`；停止失败、状态查询失败或仍处于运行/切换状态均立即中断，后续运行时目录删除和配置恢复不再执行。
-- 对清单中 `original=ABSENT` 的单元执行 disable，清除 KubeFoundry 新建单元的自启链接；disable 失败也中断后续清理。原先已存在的单元仅停止，沿用现有文件基线恢复及自启处理规则，不扩展原始 active/enabled 状态的记录与恢复。
+- 对清单中 `original=ABSENT` 的单元执行 disable，清除 KubeFactory 新建单元的自启链接；disable 失败也中断后续清理。原先已存在的单元仅停止，沿用现有文件基线恢复及自启处理规则，不扩展原始 active/enabled 状态的记录与恢复。
 - 新增 `scripts/tests/test_reset_buildkit.sh`，并由原 `test_reset_component_cleanup.sh` 调用。用例覆盖无接管记录、service/socket 混合来源、重复清理、仅有原 service，以及停止失败、状态查询失败、仍在激活、自启清理失败。另检查入口调用位于所有权预检之后、containerd 停止和目录删除/配置恢复之前。
 
 验证结果：本轮文件均为 UTF-8/LF，`git diff --check` 通过。实际执行 `bash scripts/tests/test_reset_buildkit.sh` 时，Git Bash 因创建运行所需内核对象被拒绝而未启动，因此 Bash 语法和回归均未运行；不能据此宣称测试通过。未执行现场重置、打包或部署，未追加 Sol 专项复核。

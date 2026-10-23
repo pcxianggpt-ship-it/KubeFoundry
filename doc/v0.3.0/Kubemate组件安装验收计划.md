@@ -1,4 +1,4 @@
-# KubeFoundry v0.3.0 Kubemate 组件安装验收计划
+# KubeFactory v0.3.0 Kubemate 组件安装验收计划
 
 ## 1. 文档信息
 
@@ -12,7 +12,7 @@
 
 ## 2. 验收目标
 
-本计划验证 v0.3.0 的组件配置、服务端计划、远程安装、状态恢复、失败重试、重置安全和离线发布能力。验收不仅检查页面是否可操作，还必须证明实际集群状态与 KubeFoundry 记录一致。
+本计划验证 v0.3.0 的组件配置、服务端计划、远程安装、状态恢复、失败重试、重置安全和离线发布能力。验收不仅检查页面是否可操作，还必须证明实际集群状态与 KubeFactory 记录一致。
 
 发布结论只允许为：
 
@@ -63,7 +63,7 @@
 完整验收拓扑共 5 台 x86_64 专用机器：
 
 ```text
-节点 1：KubeFoundry 管理端 + 主控制节点 + Registry
+节点 1：KubeFactory 管理端 + 主控制节点 + Registry
 节点 2：其他控制节点
 节点 3：其他控制节点
 节点 4：Worker + 内部固定 NFS
@@ -94,7 +94,7 @@ ARM64 真实 Helm 分发、Kubernetes API 访问和组件动态安装作为延�
 
 ### 4.4 内部固定 NFS 环境
 
-NFS 服务固定部署在节点 4，不额外准备外部 NFS 机器。验收前在节点 4 的 `/etc/exports`、相关 Worker 的 `/etc/fstab` 和共享目录中预置非受管配置及测试数据，用于验证安装和 reset 只维护带 KubeFoundry 标记的受管块，不误删非受管配置和数据。
+NFS 服务固定部署在节点 4，不额外准备外部 NFS 机器。验收前在节点 4 的 `/etc/exports`、相关 Worker 的 `/etc/fstab` 和共享目录中预置非受管配置及测试数据，用于验证安装和 reset 只维护带 KubeFactory 标记的受管块，不误删非受管配置和数据。
 
 external NFS 真实环境不纳入本轮验收范围，但已有实现和自动化测试继续保留。
 
@@ -102,7 +102,7 @@ external NFS 真实环境不纳入本轮验收范围，但已有实现和自动�
 
 每个动态用例必须保存：
 
-- KubeFoundry 版本、Git 提交号和发布包 SHA-256。
+- KubeFactory 版本、Git 提交号和发布包 SHA-256。
 - 集群拓扑、节点架构和角色，不记录密码或私钥。
 - 组件配置 API 响应和安装计划摘要。
 - 任务 ID、步骤状态、开始结束时间和脱敏日志。
@@ -266,7 +266,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf helm list -A
 
 预期：
 
-- exports 只增加一条带 KubeFoundry 标记的记录。
+- exports 只增加一条带 KubeFactory 标记的记录。
 - Worker fstab 每台只增加一条受管记录。
 - Provisioner Pod Ready，StorageClass 存在，PVC 为 Bound。
 - 第二次执行成功，无重复行或重复 Helm release。
@@ -278,7 +278,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf helm list -A
 
 预期：
 
-- KubeFoundry 只增删带受管标记的 exports/fstab 块。
+- KubeFactory 只增删带受管标记的 exports/fstab 块。
 - 非受管系统配置、共享目录测试数据和其他 NFS 共享保持不变。
 - 安装阶段 PVC 读写验证通过，reset 后无受管残留。
 
@@ -417,7 +417,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf helm list -A
 - 仅在专用测试集群执行。
 - 重置前完整备份 H2 数据库和节点关键系统文件。
 - 专项安全复核已签字完成。
-- 准备非 KubeFoundry 管理的 Helm 文件、exports 行、fstab 行和测试 Kubernetes 资源。
+- 准备非 KubeFactory 管理的 Helm 文件、exports 行、fstab 行和测试 Kubernetes 资源。
 
 ### 20.2 用例
 
@@ -428,7 +428,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf helm list -A
 | RESET-03 | 内部 NFS 非受管内容 | 节点 4 的非受管 exports/fstab 配置、共享和测试数据保持不变 |
 | RESET-04 | 非受管 Helm | 用户已有 Helm 保留 |
 | RESET-05 | 受管 Helm | 校验和和标记匹配时按设计清理 |
-| RESET-06 | Traefik 清理 | 只清理 KubeFoundry 管理的 Traefik 资源 |
+| RESET-06 | Traefik 清理 | 只清理 KubeFactory 管理的 Traefik 资源 |
 | RESET-07 | 组件清理失败 | 重置任务失败，集群保持锁定 |
 | RESET-08 | 修复后重试 | 已清理资源幂等跳过，最终重置成功 |
 | RESET-09 | 状态回写 | 全部组件组回到 not_installed |
@@ -465,7 +465,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf helm list -A
 - [ ] SSH 主机指纹、凭据加密和日志脱敏无回归。
 - [ ] 集群配置、节点测试、安装确认、SSE 和日志查询无回归。
 - [ ] Registry 与控制节点或 Worker 同机场景无回归。
-- [ ] KubeFoundry 管理端、主控制节点和 Registry 同机场景无回归。
+- [ ] KubeFactory 管理端、主控制节点和 Registry 同机场景无回归。
 - [ ] v0.2.1 数据库升级后历史集群和任务可正常查看。
 
 ## 23. 缺陷分级与发布门禁

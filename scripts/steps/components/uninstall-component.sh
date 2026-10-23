@@ -3,7 +3,7 @@
 #===============================================================================
 # 脚本名称：uninstall-component.sh
 # 功能：仅停止指定内置组件的受管运行资源，默认保留数据与恢复所需配置
-# 作者：KubeFoundry Team
+# 作者：KubeFactory Team
 # 版本：0.3.3
 #===============================================================================
 
@@ -35,7 +35,7 @@ declare -A releases=() owned=() present=() deployment_descendants=() kinds=() na
 case "${group}" in
     nfs) expected_releases=(nfs-subdir-external-provisioner) ;;
     storage_observability) expected_releases=(loki alloy) ;;
-    redis_sentinel) expected_releases=(redis) ;;
+    redis_sentinel) expected_releases=(redis kubefactory-redis kubefoundry-redis) ;;
     *) expected_releases=() ;;
 esac
 
@@ -51,8 +51,20 @@ release_list=$(helm "${list_args[@]}")
 for release in "${expected_releases[@]}"; do
     if ! printf '%s\n' "${release_list}" | grep -Fx "${release}" >/dev/null; then continue; fi
     metadata=$(helm get metadata "${release}" --namespace "${namespace}" -o json)
-    if ! printf '%s\n' "${metadata}" | grep -Eq '"app.kubernetes.io/managed-by"[[:space:]]*:[[:space:]]*"kubefoundry"' \
-            || ! printf '%s\n' "${metadata}" | grep -Eq '"kubefoundry.io/component-group"[[:space:]]*:[[:space:]]*"'"${group}"'"'; then
+    # 兼容旧品牌受管 release；管理者与同品牌组件标签必须同时匹配。
+    metadata_owned=false
+    for brand in kubefactory kubefoundry; do
+        if printf '%s\n' "${metadata}" | grep -Eq '"app.kubernetes.io/managed-by"[[:space:]]*:[[:space:]]*"'"${brand}"'"' \
+                && printf '%s\n' "${metadata}" | grep -Eq '"'"${brand}"'\.io/component-group"[[:space:]]*:[[:space:]]*"'"${group}"'"'; then
+            metadata_owned=true
+        fi
+        if printf '%s\n' "${metadata}" | grep -Eq '"'"${brand}"'\.io/component-group"[[:space:]]*:[[:space:]]*"[^"]+"' \
+                && ! printf '%s\n' "${metadata}" | grep -Eq '"'"${brand}"'\.io/component-group"[[:space:]]*:[[:space:]]*"'"${group}"'"'; then
+            printf '[ERROR] Helm release 不属于当前受管组件：新旧组件标签冲突\n' >&2
+            exit 64
+        fi
+    done
+    if [ "${metadata_owned}" != true ]; then
         log_error "Helm release 不属于当前受管组件，未执行删除: ${namespace}/${release}"
         exit 64
     fi
@@ -60,7 +72,8 @@ for release in "${expected_releases[@]}"; do
 done
 
 # 只读取元数据与卷引用，不收集 Secret 数据。清单含控制器生成的资源，用 UID 链确认归属。
-template='{{range .items}}{{.kind}}|{{.metadata.namespace}}|{{.metadata.name}}|{{.metadata.uid}}|{{with .metadata.labels}}{{index . "app.kubernetes.io/managed-by"}}{{end}}|{{with .metadata.labels}}{{index . "kubefoundry.io/component-group"}}{{end}}|{{with .metadata.annotations}}{{index . "meta.helm.sh/release-name"}}{{end}}|{{with .metadata.annotations}}{{index . "meta.helm.sh/release-namespace"}}{{end}}|{{range .metadata.ownerReferences}}{{.uid}},{{end}}|{{range .spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}{{range .spec.template.spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}{{range .spec.jobTemplate.spec.template.spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}|{{with .metadata.labels}}{{index . "app.kubernetes.io/instance"}}{{end}}|{{with .metadata.labels}}{{index . "v1.min.io/tenant"}}{{end}}|{{.spec.volumeName}}|{{.spec.claimRef.namespace}}|{{.spec.claimRef.name}}|{{.spec.claimRef.uid}}|{{.spec.persistentVolumeReclaimPolicy}}|{{with .metadata.annotations}}{{index . "pv.kubernetes.io/provisioned-by"}}{{end}}|{{with .spec.hostPath}}{{.path}}{{end}}{{with .spec.local}}{{.path}}{{end}}{{range .spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}{{range .spec.template.spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}{{range .spec.jobTemplate.spec.template.spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}|{{.spec.scaleTargetRef.kind}}|{{.spec.scaleTargetRef.name}}|{{range .status.conditions}}{{if and (eq .status "True") (or (eq .type "Complete") (eq .type "Failed"))}}terminal{{end}}{{end}}{{"\n"}}{{end}}'
+# 兼容旧资源标签；新旧组件组冲突时输出冲突标记并拒绝接管。
+template='{{range .items}}{{.kind}}|{{.metadata.namespace}}|{{.metadata.name}}|{{.metadata.uid}}|{{with .metadata.labels}}{{index . "app.kubernetes.io/managed-by"}}{{end}}|{{with .metadata.labels}}{{ $new := index . "kubefactory.io/component-group" }}{{ $old := index . "kubefoundry.io/component-group" }}{{if and $new $old (ne $new $old)}}__conflict__{{else if eq (index . "app.kubernetes.io/managed-by") "kubefoundry"}}{{$old}}{{else}}{{$new}}{{end}}{{end}}|{{with .metadata.annotations}}{{index . "meta.helm.sh/release-name"}}{{end}}|{{with .metadata.annotations}}{{index . "meta.helm.sh/release-namespace"}}{{end}}|{{range .metadata.ownerReferences}}{{.uid}},{{end}}|{{range .spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}{{range .spec.template.spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}{{range .spec.jobTemplate.spec.template.spec.volumes}}{{with .persistentVolumeClaim}}{{.claimName}},{{end}}{{end}}|{{with .metadata.labels}}{{index . "app.kubernetes.io/instance"}}{{end}}|{{with .metadata.labels}}{{index . "v1.min.io/tenant"}}{{end}}|{{.spec.volumeName}}|{{.spec.claimRef.namespace}}|{{.spec.claimRef.name}}|{{.spec.claimRef.uid}}|{{.spec.persistentVolumeReclaimPolicy}}|{{with .metadata.annotations}}{{index . "pv.kubernetes.io/provisioned-by"}}{{end}}|{{with .spec.hostPath}}{{.path}}{{end}}{{with .spec.local}}{{.path}}{{end}}{{range .spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}{{range .spec.template.spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}{{range .spec.jobTemplate.spec.template.spec.volumes}}{{with .hostPath}}{{.path}},{{end}}{{end}}|{{.spec.scaleTargetRef.kind}}|{{.spec.scaleTargetRef.name}}|{{range .status.conditions}}{{if and (eq .status "True") (or (eq .type "Complete") (eq .type "Failed"))}}terminal{{end}}{{end}}{{"\n"}}{{end}}'
 resource_types='deployments.apps,statefulsets.apps,daemonsets.apps,replicasets.apps,replicationcontrollers,pods,jobs.batch,cronjobs.batch,services,endpoints,ingresses.networking.k8s.io,networkpolicies.networking.k8s.io,horizontalpodautoscalers.autoscaling,poddisruptionbudgets.policy,configmaps,secrets,persistentvolumeclaims,serviceaccounts,roles.rbac.authorization.k8s.io,rolebindings.rbac.authorization.k8s.io'
 available=$(kubectl --request-timeout=30s api-resources --verbs=list --namespaced=true -o name)
 
@@ -89,7 +102,7 @@ load_inventory() {
         policies["${uid}"]="${policy}"; provisioners["${uid}"]="${provisioner}"; paths["${uid}"]="${path}"
         hpa_targets["${uid}"]="${hpa_kind}|${hpa_name}"
         job_states["${uid}"]="${job_state}"
-        if { [ "${manager}" = kubefoundry ] && [ "${component}" = "${group}" ]; } \
+        if { { [ "${manager}" = kubefactory ] || [ "${manager}" = kubefoundry ]; } && [ "${component}" = "${group}" ]; } \
                 || { [ -n "${release}" ] && [ "${release_ns}" = "${namespace}" ] && [ -n "${releases[${release}]:-}" ]; }; then
             if [ -n "${component}" ] && [ "${component}" != '<no value>' ] && [ "${component}" != "${group}" ]; then
                 log_error "发现 Helm 资源与组件标签冲突，未执行删除: ${kind}/${name}"; exit 64
@@ -229,7 +242,7 @@ for uid in "${!present[@]}"; do
     case "${kinds[${uid}]}" in StatefulSet|DaemonSet)
         # merge patch 保留其他模板标签；服务端 UID 不可变校验拒绝修改同名替代对象。
         if ! kubectl --request-timeout=30s patch "${kinds[${uid}]}" "${names[${uid}]}" --namespace "${namespace}" --type=merge \
-                -p '{"metadata":{"uid":"'"${uid}"'"},"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefoundry","kubefoundry.io/component-group":"'"${group}"'"}}}}}'; then
+                -p '{"metadata":{"uid":"'"${uid}"'"},"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/managed-by":"kubefactory","kubefactory.io/component-group":"'"${group}"'"}}}}}'; then
             log_error "工作负载模板 UID 条件更新失败，已停止卸载: ${kinds[${uid}]}/${names[${uid}]}"; exit 1
         fi
         generation=$(kubectl --request-timeout=30s get "${kinds[${uid}]}" "${names[${uid}]}" --namespace "${namespace}" -o jsonpath='{.metadata.generation}')
@@ -252,8 +265,8 @@ for kind in "${runtime_kinds[@]}"; do
             log_error "运行资源身份已变化，已停止卸载: ${kind}/${names[${uid}]}"; exit 64;
         }
         if ! kubectl --request-timeout=30s label "${kind}" "${names[${uid}]}" --namespace "${namespace}" --overwrite \
-                --resource-version="${resource_version}" app.kubernetes.io/managed-by=kubefoundry \
-                "kubefoundry.io/component-group=${group}" > "${work_dir}/label-result" 2>&1; then
+                --resource-version="${resource_version}" app.kubernetes.io/managed-by=kubefactory \
+                "kubefactory.io/component-group=${group}" > "${work_dir}/label-result" 2>&1; then
             current_uid=$(kubectl --request-timeout=30s get "${kind}" "${names[${uid}]}" --namespace "${namespace}" \
                 --ignore-not-found -o jsonpath='{.metadata.uid}')
             # 只忽略已确认消失的对象；权限、网络和版本冲突仍须报错停止。
