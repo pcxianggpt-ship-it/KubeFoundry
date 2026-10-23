@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface ClusterRepository extends JpaRepository<Cluster, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Cluster> findByName(String name);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

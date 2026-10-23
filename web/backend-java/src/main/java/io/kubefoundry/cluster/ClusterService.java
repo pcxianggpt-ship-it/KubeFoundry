@@ -78,7 +78,7 @@ public class ClusterService {
 
     @Transactional
     public ClusterResponse updateCluster(long id, ClusterRequest request) {
-        Cluster cluster = requireCluster(id);
+        Cluster cluster = requireClusterForUpdate(id);
         requireConfigurationMutable(cluster);
         String name = request.name() == null ? null : required(request.name(), "集群名称不能为空");
         cluster.update(name, request.description(), request.k8sVersion(), null, null, null, null,
@@ -269,20 +269,13 @@ public class ClusterService {
     }
 
     private ClusterResponse response(Cluster cluster) {
-        Map<?, ?> advanced = (Map<?, ?>) settings.getClusterSettings(cluster.getId()).get("advanced");
-        List<ExternalRegistry> external = ExternalRegistry.parse(advanced.containsKey("external_registries")
-                ? advanced.get("external_registries") : List.of());
+        List<ExternalRegistry> external = settings.externalRegistries(cluster.getId());
         return ClusterResponse.from(cluster, isConfigurationLocked(cluster), external);
     }
 
     private void updateExternalRegistries(Cluster cluster, ClusterRequest request) {
         if (request.externalRegistries() == null) return;
-        List<ExternalRegistry> external = ExternalRegistry.parse(request.externalRegistries());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> advanced = new java.util.LinkedHashMap<>((Map<String, Object>)
-                settings.getClusterSettings(cluster.getId()).get("advanced"));
-        advanced.put("external_registries", ExternalRegistry.configuration(external));
-        settings.updateClusterSettings(cluster.getId(), Map.of("advanced", advanced));
+        settings.updateExternalRegistries(cluster.getId(), request.externalRegistries());
     }
 
     private static void updateInstallationConfiguration(Cluster cluster, ClusterRequest request) {
@@ -374,13 +367,13 @@ public class ClusterService {
             @JsonProperty("node_config_version") long nodeConfigVersion,
             @JsonProperty("node_test_status") String nodeTestStatus,
             @JsonProperty("configuration_locked") boolean configurationLocked,
-            @JsonProperty("external_registries") List<ExternalRegistry> externalRegistries) {
+            @JsonProperty("external_registries") List<Map<String, Object>> externalRegistries) {
         static ClusterResponse from(Cluster value, boolean configurationLocked,
                 List<ExternalRegistry> externalRegistries) {
             return new ClusterResponse(value.getId(), value.getName(), value.getDescription(),
                     value.getKubernetesVersion(), value.getKubernetesWorkDir(), value.getImageRegistryType(),
                     value.getStatus(), value.getNodeConfigVersion(), value.getNodeTestStatus(),
-                    configurationLocked, externalRegistries);
+                    configurationLocked, ExternalRegistry.publicConfiguration(externalRegistries));
         }
     }
 

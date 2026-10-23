@@ -3,6 +3,7 @@ package io.kubefoundry.installer;
 import io.kubefoundry.cluster.Cluster;
 import io.kubefoundry.cluster.Node;
 import io.kubefoundry.cluster.RedisPasswordService;
+import io.kubefoundry.credential.RegistryCredentialService;
 import io.kubefoundry.job.JobService;
 import io.kubefoundry.job.JobLogService;
 import io.kubefoundry.job.StreamingJobLog;
@@ -46,6 +47,10 @@ public class RemoteStepRunner {
     private final NfsTargetResolver nfsTargets;
     private final RedisPasswordService redisPasswords;
     private JobLogService jobLogs;
+    private RegistryCredentialService registryCredentials;
+
+    @Autowired
+    void registryCredentials(RegistryCredentialService service) { registryCredentials = service; }
 
     @Autowired
     public RemoteStepRunner(SshService ssh, RemoteSessionProvider sessions, RuntimeEnvRenderer runtimeRenderer,
@@ -143,6 +148,7 @@ public class RemoteStepRunner {
         java.util.concurrent.atomic.AtomicReference<String> activeVerificationPhase =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Path sensitiveInput = null;
+        Path registryInput = null;
         java.util.concurrent.atomic.AtomicReference<StreamingJobLog> live = new java.util.concurrent.atomic.AtomicReference<>();
         try {
             if ("cluster_health".equals(step.builtin())) {
@@ -166,8 +172,18 @@ public class RemoteStepRunner {
                 live.get().protect(java.util.Base64.getEncoder().encodeToString(secret.getBytes(StandardCharsets.UTF_8)));
             }
             final Path redisPasswordFile = sensitiveInput;
+            if ("16-install-containerd".equals(step.key())
+                    && settings.externalRegistries().stream().anyMatch(item -> !item.credentialRef().isEmpty())) {
+                if (registryCredentials == null) throw new IOException("外部镜像仓库认证服务不可用");
+                registryInput = registryCredentials.createAuthenticationFile(cluster.getId(), settings.externalRegistries());
+                if (registryInput == null) throw new IOException("外部镜像仓库认证信息缺失");
+                protectRegistryAuthentication(live.get(), registryInput);
+            }
+            final Path registryAuthenticationFile = registryInput;
+            String registryAuthenticationPath = registryInput == null ? ""
+                    : remoteStepDirectory(jobId, step, node) + "external-registry-auth";
             Files.writeString(runtimeFile, runtimeRenderer.render(cluster, normalizedNodes, node, settings,
-                    runtimeEnvironment(jobId, cluster, step, List.of(), redisPasswordFile != null)),
+                    runtimeEnvironment(jobId, cluster, step, List.of(), redisPasswordFile != null, registryAuthenticationPath)),
                     StandardCharsets.UTF_8);
             writePhase3Library(phase3Library, step);
             writeManagedConfigLibrary(managedConfigLibrary, step);
@@ -188,10 +204,12 @@ public class RemoteStepRunner {
                     }
                     restrictRemoteJobDirectory(session, jobId);
                     try {
+                        uploadRegistryAuthentication(session, registryAuthenticationFile, remoteDirectory);
                         uploadRedisPassword(session, redisPasswordFile, remoteDirectory);
                         return executeLogged(session, buildVerificationCommand(remoteDirectory),
                                 VERIFICATION_TIMEOUT, live.get());
                     } finally {
+                        removeRegistryAuthentication(session, registryAuthenticationFile, remoteDirectory);
                         removeRedisPassword(session, redisPasswordFile, remoteDirectory);
                     }
                 });
@@ -245,7 +263,7 @@ public class RemoteStepRunner {
                 return new JobService.NodeOutcome(false, 2, resources.error(), logPath.toString());
             }
             Files.writeString(runtimeFile, runtimeRenderer.render(cluster, normalizedNodes, node, settings,
-                    runtimeEnvironment(jobId, cluster, step, resources.files(), redisPasswordFile != null)),
+                    runtimeEnvironment(jobId, cluster, step, resources.files(), redisPasswordFile != null, registryAuthenticationPath)),
                     StandardCharsets.UTF_8);
             writeStepScript(scriptFile, cluster, normalizedNodes, step);
             createEvidenceSnapshot(jobId, step, node, workDirectory, resources.files());
@@ -280,6 +298,7 @@ public class RemoteStepRunner {
                 }
                 restrictRemoteJobDirectory(session, jobId);
                 try {
+                    uploadRegistryAuthentication(session, registryAuthenticationFile, remoteDirectory);
                     uploadRedisPassword(session, redisPasswordFile, remoteDirectory);
                     SshCommandResult executed = executeLogged(
                             session, buildExecutionCommand(
@@ -291,6 +310,7 @@ public class RemoteStepRunner {
                     }
                     postVerification.set(true);
                     activeVerificationPhase.set("after");
+                    uploadRegistryAuthentication(session, registryAuthenticationFile, remoteDirectory);
                     SshCommandResult verified = executeLogged(
                             session, buildVerificationCommand(remoteDirectory), VERIFICATION_TIMEOUT, live.get());
                     activeVerificationPhase.set(null);
@@ -300,6 +320,7 @@ public class RemoteStepRunner {
                             textOrEmpty(executed.stdout()) + textOrEmpty(verified.stdout()),
                             textOrEmpty(executed.stderr()) + textOrEmpty(verified.stderr()));
                 } finally {
+                    removeRegistryAuthentication(session, registryAuthenticationFile, remoteDirectory);
                     removeRedisPassword(session, redisPasswordFile, remoteDirectory);
                 }
             });
@@ -330,10 +351,50 @@ public class RemoteStepRunner {
                     verificationPhase);
         } finally {
             closeLog(live.get());
+            if (registryInput != null) {
+                try { registryCredentials.deleteAuthenticationFile(registryInput); }
+                catch (IOException exception) {
+                    registryInput.getParent().toFile().deleteOnExit();
+                    registryInput.toFile().deleteOnExit();
+                }
+            }
             if (sensitiveInput != null) {
                 try { Files.deleteIfExists(sensitiveInput); }
                 catch (IOException exception) { sensitiveInput.toFile().deleteOnExit(); }
             }
+        }
+    }
+
+    private static void protectRegistryAuthentication(StreamingJobLog log, Path file) throws IOException {
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            String[] fields = line.split("\t", -1);
+            if (fields.length != 2) throw new IOException("外部镜像仓库认证文件格式无效");
+            String combined;
+            try { combined = new String(java.util.Base64.getDecoder().decode(fields[1]), StandardCharsets.UTF_8); }
+            catch (IllegalArgumentException failure) { throw new IOException("外部镜像仓库认证文件格式无效"); }
+            int colon = combined.indexOf(':');
+            if (colon < 1 || colon == combined.length() - 1) throw new IOException("外部镜像仓库认证文件格式无效");
+            log.protect(fields[1]);
+            log.protect(combined);
+            log.protect(combined.substring(0, colon));
+            log.protect(combined.substring(colon + 1));
+        }
+    }
+
+    private void uploadRegistryAuthentication(SshSession session, Path file, String directory) throws IOException {
+        if (file == null) return;
+        String target = directory + "external-registry-auth";
+        ssh.upload(session, file, target);
+        if (ssh.execute(session, "chmod 0600 -- " + RuntimeEnvRenderer.shellQuote(target), DIRECTORY_TIMEOUT).exitCode() != 0) {
+            throw new IOException("外部镜像仓库临时认证文件权限设置失败");
+        }
+    }
+
+    private void removeRegistryAuthentication(SshSession session, Path file, String directory) throws IOException {
+        if (file == null) return;
+        if (ssh.execute(session, "rm -f -- " + RuntimeEnvRenderer.shellQuote(directory + "external-registry-auth"),
+                DIRECTORY_TIMEOUT).exitCode() != 0) {
+            throw new IOException("外部镜像仓库临时认证文件清理失败");
         }
     }
 
@@ -469,6 +530,7 @@ public class RemoteStepRunner {
         StringBuilder inner = new StringBuilder("cd ")
                 .append(RuntimeEnvRenderer.shellQuote(remoteDirectory))
                 .append(" && chmod +x ./step.sh && source ./runtime.env")
+                .append(registryAuthenticationCleanup())
                 .append("kubemate_component".equals(step.phase()) ? " && source ./phase3.sh" : "")
                 .append(" && bash ./step.sh");
         for (InstallStep.Argument argument : step.arguments()) {
@@ -483,8 +545,14 @@ public class RemoteStepRunner {
     private static String buildVerificationCommand(String remoteDirectory) {
         String inner = "cd " + RuntimeEnvRenderer.shellQuote(remoteDirectory)
                 + " && chmod +x ./verify.sh && source ./runtime.env"
+                + registryAuthenticationCleanup()
                 + " && bash ./verify.sh";
         return "bash -lc " + RuntimeEnvRenderer.shellQuote(inner);
+    }
+
+    private static String registryAuthenticationCleanup() {
+        return " && { if [ -n \"${KF_EXTERNAL_REGISTRY_AUTH_FILE:-}\" ]; then "
+                + "trap 'rm -f -- \"$KF_EXTERNAL_REGISTRY_AUTH_FILE\"' EXIT; fi; }";
     }
 
     private static String buildRecoveryCommand(String remoteDirectory) {
@@ -562,11 +630,13 @@ public class RemoteStepRunner {
     }
 
     private Map<String, String> runtimeEnvironment(
-            long jobId, Cluster cluster, InstallStep step, List<ResolvedResource> resources, boolean redisPassword) {
+            long jobId, Cluster cluster, InstallStep step, List<ResolvedResource> resources, boolean redisPassword,
+            String registryAuthenticationPath) {
         String group = step.componentGroupKey() == null ? "shared" : step.componentGroupKey();
         Map<String, String> values = new LinkedHashMap<>();
         values.put("KF_STEP_KEY", step.key());
         if (redisPassword) values.put("KF_REDIS_PASSWORD_FILE", "./redis-password");
+        values.put("KF_EXTERNAL_REGISTRY_AUTH_FILE", registryAuthenticationPath);
         if (step.componentGroupKey() != null) {
             values.put("KF_COMPONENT_GROUP_KEY", step.componentGroupKey());
         }

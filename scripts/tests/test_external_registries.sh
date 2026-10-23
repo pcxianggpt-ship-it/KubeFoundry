@@ -19,7 +19,7 @@ certs_dir="${TEST_ROOT}/certs.d"
 INSTALL_SCRIPT="${PROJECT_ROOT}/scripts/steps/phase2_k8s_base/16-install-containerd.sh"
 awk '
     /^# 启用 CRI/ { capture = 1; next }
-    capture && /^kf_install_replacement/ { exit }
+    capture && (/^kf_install_replacement/ || /^if ! containerd --config/) { exit }
     capture { print }
 ' "${INSTALL_SCRIPT}" > "${TEST_ROOT}/enable-cri-hosts.sh"
 for fixture in empty missing_field missing_section; do

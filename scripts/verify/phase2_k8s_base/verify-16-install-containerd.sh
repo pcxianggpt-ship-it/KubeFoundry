@@ -53,4 +53,6 @@ grep -Fq $'buildkit.config\t/etc/buildkit/buildkitd.toml\t' "${manifest}" || \
     missing "BuildKit 配置基线记录缺失"
 kf_verify_external_registries /etc/containerd/certs.d "${KF_REGISTRY_IP}" "${registry_port}" || \
     missing "外部镜像仓库配置、逐仓库证书校验或受管记录不匹配"
+kf_verify_external_registry_auth /etc/containerd/config.toml || \
+    missing "外部镜像仓库认证配置或文件权限不匹配"
 printf '[SUCCESS] containerd、BuildKit 及受管数据目录已就绪\n'

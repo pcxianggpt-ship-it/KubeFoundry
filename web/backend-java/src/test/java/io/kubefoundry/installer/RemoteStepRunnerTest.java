@@ -3,6 +3,7 @@ package io.kubefoundry.installer;
 import io.kubefoundry.cluster.Cluster;
 import io.kubefoundry.cluster.Node;
 import io.kubefoundry.cluster.RedisPasswordService;
+import io.kubefoundry.credential.RegistryCredentialService;
 import io.kubefoundry.job.JobService;
 import io.kubefoundry.job.JobLogService;
 import io.kubefoundry.job.JobStep;
@@ -199,6 +200,65 @@ class RemoteStepRunnerTest {
         }
         assertThat(commands).anyMatch(command -> command.startsWith("chmod 0600 -- "));
         assertThat(commands).noneMatch(command -> command.contains("test-only-redis-transport"));
+    }
+
+    @Test
+    void transfersRegistryAuthenticationPrivatelyAndCleansSuccessFailureSkipAndPermissionFailure() throws Exception {
+        ReflectionTestUtils.setField(cluster, "id", 1L);
+        RegistryCredentialService credentials = mock(RegistryCredentialService.class);
+        RuntimeSettings settings = new RuntimeSettings(Map.of("k8s_home", "/data/k8s_install"), Map.of(),
+                Map.of("external_registries", List.of(Map.of("address", "https://private.example:5443",
+                        "skip_verify", false, "credential_ref", "15d8ed7f-5ec1-44e0-a187-f175d9bf028a"))));
+        Path project = temporaryDirectory.resolve("registry-project");
+        Path script = Files.createDirectories(project.resolve("scripts/steps/runtime")).resolve("step.sh");
+        Path verify = Files.createDirectories(project.resolve("scripts/verify/runtime")).resolve("verify.sh");
+        Files.createDirectories(project.resolve("scripts/lib"));
+        Files.writeString(project.resolve("scripts/lib/managed_config.sh"), "# transport fixture\n");
+        Files.writeString(script, "#!/bin/bash\nexit 0\n");
+        Files.writeString(verify, "#!/bin/bash\nexit 0\n");
+        InstallStep step = InstallStep.script("16-install-containerd", "容器运行时", "test", "primary_control_plane",
+                script, "serial", 1, true, List.of(), List.of(), List.of(), "").withVerification(verify);
+        String encoded = java.util.Base64.getEncoder().encodeToString("robot-user:test-registry-secret".getBytes(StandardCharsets.UTF_8));
+        for (long jobId : List.of(42L, 7L, 8L, 9L)) {
+            Path secretDirectory = Files.createTempDirectory(temporaryDirectory, "registry-auth-");
+            Path input = secretDirectory.resolve("auth");
+            Files.writeString(input, "private.example:5443\t" + encoded + "\n");
+            when(credentials.createAuthenticationFile(1L, settings.externalRegistries())).thenReturn(input);
+            RemoteStepRunner runner = runner();
+            runner.registryCredentials(credentials);
+            JobService.NodeOutcome outcome = runner.run(jobId, cluster, List.of(node), node, step, settings);
+            assertThat(outcome.success()).isEqualTo(jobId == 42L || jobId == 8L);
+            if (jobId == 8L) assertThat(outcome.status()).isEqualTo("skipped");
+            assertThat(input).doesNotExist();
+            assertThat(secretDirectory).doesNotExist();
+            Path remote = remoteRoot.resolve("tmp/kubefoundry/jobs/" + jobId + "/steps/16-install-containerd/cp-a");
+            assertThat(remote.resolve("external-registry-auth")).doesNotExist();
+            assertThat(Files.readString(remote.resolve("runtime.env")))
+                    .contains("KF_EXTERNAL_REGISTRY_AUTH_FILE=")
+                    .doesNotContain("robot-user", "test-registry-secret", encoded, "credential_ref");
+            try (var paths = Files.walk(temporaryDirectory.resolve("data/jobs/" + jobId))) {
+                for (Path file : paths.filter(Files::isRegularFile).toList()) {
+                    assertThat(Files.readString(file)).doesNotContain("robot-user", "test-registry-secret", encoded);
+                }
+            }
+        }
+        assertThat(commands).noneMatch(command -> command.contains("robot-user") || command.contains("test-registry-secret") || command.contains(encoded));
+    }
+
+    @Test
+    void registryAuthenticationExitTrapCleansEvenWhenVerificationFails() throws Exception {
+        String bash = availableBash();
+        Assumptions.assumeTrue(bash != null);
+        Path directory = Files.createDirectory(temporaryDirectory.resolve("registry-wrapper"));
+        Path secret = directory.resolve("auth");
+        Files.writeString(secret, "private-auth");
+        Files.writeString(directory.resolve("runtime.env"), "export KF_EXTERNAL_REGISTRY_AUTH_FILE="
+                + RuntimeEnvRenderer.shellQuote(secret.toString().replace('\\', '/')) + "\n");
+        Files.writeString(directory.resolve("verify.sh"), "#!/bin/bash\nexit 7\n");
+        String command = ReflectionTestUtils.invokeMethod(RemoteStepRunner.class,
+                "buildVerificationCommand", directory.toString().replace('\\', '/'));
+        assertThat(runBash(bash, "-c", command)).isEqualTo(7);
+        assertThat(secret).doesNotExist();
     }
 
     @Test
@@ -730,12 +790,26 @@ class RemoteStepRunnerTest {
                                     getCommand().contains("/7/") ? "7" : "8"));
                     onExit(0);
                 } else if (getCommand().startsWith("rm -f -- '/tmp/kubefoundry/jobs/")
-                        && getCommand().endsWith("/redis-password'")) {
+                        && (getCommand().endsWith("/redis-password'") || getCommand().endsWith("/external-registry-auth'"))) {
                     String target = getCommand().substring("rm -f -- '".length(), getCommand().length() - 1);
                     Path file = remoteRoot.resolve(target.substring(1)).normalize();
                     if (!file.startsWith(remoteRoot)) throw new IOException("清理路径越界");
                     Files.deleteIfExists(file);
                     onExit(0);
+                } else if (getCommand().startsWith("chmod 0600 -- ") && getCommand().contains("/9/")
+                        && getCommand().contains("external-registry-auth")) {
+                    onExit(7);
+                } else if (getCommand().contains("/16-install-containerd/")
+                        && (getCommand().contains("bash ./verify.sh") || getCommand().contains("bash ./step.sh"))) {
+                    String id = getCommand().contains("/42/") ? "42" : getCommand().contains("/7/") ? "7" : "8";
+                    Path file = remoteRoot.resolve("tmp/kubefoundry/jobs/" + id + "/steps/16-install-containerd/cp-a/external-registry-auth");
+                    if (!Files.readString(file).startsWith("private.example:5443\t")) throw new IOException("认证文件未传递");
+                    getOutputStream().write(("robot-user test-registry-secret " + Files.readString(file) + "\n").getBytes(StandardCharsets.UTF_8));
+                    getOutputStream().flush();
+                    if (getCommand().contains("bash ./verify.sh")) {
+                        int attempt = verificationCalls.computeIfAbsent("registry-" + id, ignored -> new AtomicInteger()).getAndIncrement();
+                        onExit(id.equals("8") || attempt > 0 ? 0 : 10);
+                    } else onExit(id.equals("7") ? 7 : 0);
                 } else if (getCommand().contains("/43-install-redis-sentinel/")
                         && (getCommand().contains("bash ./verify.sh") || getCommand().contains("bash ./step.sh"))) {
                     String id = getCommand().contains("/42/") ? "42" : getCommand().contains("/7/") ? "7" : "8";

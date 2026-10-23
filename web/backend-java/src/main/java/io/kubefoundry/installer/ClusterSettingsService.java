@@ -8,6 +8,8 @@ import io.kubefoundry.cluster.ClusterRepository;
 import io.kubefoundry.cluster.ClusterService.ClusterConfigurationLockedException;
 import io.kubefoundry.cluster.ClusterService.ResourceNotFoundException;
 import io.kubefoundry.cluster.Node;
+import io.kubefoundry.credential.RegistryCredentialService;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +28,7 @@ public class ClusterSettingsService {
     private final ObjectMapper objectMapper;
     private final String appDirectory;
     private final InstallerAdmission admission;
+    private final RegistryCredentialService registryCredentials;
 
     public ClusterSettingsService(
             ClusterRepository clusters,
@@ -33,13 +36,15 @@ public class ClusterSettingsService {
             AppSettingRepository appSettings,
             ObjectMapper objectMapper,
             @Value("${kubefoundry.app-dir}") String appDirectory,
-            InstallerAdmission admission) {
+            InstallerAdmission admission,
+            RegistryCredentialService registryCredentials) {
         this.clusters = clusters;
         this.settings = settings;
         this.appSettings = appSettings;
         this.objectMapper = objectMapper;
         this.appDirectory = java.nio.file.Path.of(appDirectory).toAbsolutePath().normalize().toString();
         this.admission = admission;
+        this.registryCredentials = registryCredentials;
     }
 
     @Transactional(readOnly = true)
@@ -50,6 +55,9 @@ public class ClusterSettingsService {
     @Transactional
     public Map<String, Object> updateGlobalSettings(Map<String, Object> incoming) {
         validateIncoming(incoming);
+        if (group(incoming, "advanced").containsKey("external_registries")) {
+            anonymousRegistries(group(incoming, "advanced").get("external_registries"), true);
+        }
         saveAppSettings(incoming);
         return publicSettings(globalSettings());
     }
@@ -62,12 +70,44 @@ public class ClusterSettingsService {
 
     @Transactional
     public Map<String, Object> updateClusterSettings(long clusterId, Map<String, Object> incoming) {
-        Cluster cluster = requireCluster(clusterId);
+        Cluster cluster = clusters.findByIdForUpdate(clusterId)
+                .orElseThrow(() -> ResourceNotFoundException.cluster(clusterId));
         admission.requireConfigurationWritable(clusterId, cluster.isInstallationLocked());
-        if (incoming == null) return mergedSettings(clusterId);
+        if (incoming == null) return publicSettings(mergedSettings(clusterId));
         validateIncoming(incoming);
         for (Map.Entry<String, Object> entry : incoming.entrySet()) {
-            String serialized = serialize(permittedGroup(entry.getKey(), (Map<?, ?>) entry.getValue()));
+            Map<String, Object> permitted = permittedGroup(entry.getKey(), (Map<?, ?>) entry.getValue());
+            if ("advanced".equals(entry.getKey())) {
+                List<ExternalRegistry> current = externalRegistries(clusterId);
+                if (permitted.containsKey("external_registries")) {
+                    Map<?, ?> rawAdvanced = (Map<?, ?>) entry.getValue();
+                    for (Object rawEntry : (List<?>) rawAdvanced.get("external_registries")) {
+                        Map<?, ?> row = (Map<?, ?>) rawEntry;
+                        if (Boolean.TRUE.equals(row.get("auth_enabled"))) {
+                            String origin = new ExternalRegistry((String) row.get("address"), false).address();
+                            if (current.stream().noneMatch(item -> item.address().equals(origin)
+                                    && !item.credentialRef().isBlank())) {
+                                throw new IllegalArgumentException("启用仓库认证必须通过集群配置接口完成");
+                            }
+                        }
+                    }
+                    List<ExternalRegistry> proposed = ExternalRegistry.parse(permitted.get("external_registries"));
+                    if (current.stream().anyMatch(item -> !item.credentialRef().isBlank()
+                            && proposed.stream().noneMatch(next -> next.address().equals(item.address())))) {
+                        throw new IllegalArgumentException("认证仓库地址修改或删除必须通过集群配置接口完成");
+                    }
+                    List<ExternalRegistry> retained = proposed.stream().map(item -> current.stream()
+                            .filter(previous -> previous.address().equals(item.address())).findFirst()
+                            .map(previous -> new ExternalRegistry(item.address(), item.skipVerify(), previous.credentialRef()))
+                            .orElse(item)).toList();
+                    permitted.put("external_registries", ExternalRegistry.configuration(retained));
+                } else if (settings.findByClusterIdAndKey(clusterId, "advanced")
+                        .map(stored -> decode(stored.getValue()) instanceof Map<?, ?> raw
+                                && raw.containsKey("external_registries")).orElse(false)) {
+                    permitted.put("external_registries", ExternalRegistry.configuration(current));
+                }
+            }
+            String serialized = serialize(permitted);
             ClusterSetting setting = settings.findByClusterIdAndKey(clusterId, entry.getKey())
                     .orElseGet(() -> new ClusterSetting(cluster, entry.getKey(), serialized));
             setting.updateValue(serialized);
@@ -75,6 +115,28 @@ public class ClusterSettingsService {
         }
         settings.flush();
         return publicSettings(mergedSettings(clusterId));
+    }
+
+    /** Internal projection: UUID references are available only to installers and snapshots. */
+    @Transactional(readOnly = true)
+    public List<ExternalRegistry> externalRegistries(long clusterId) {
+        return ExternalRegistry.parse(group(mergedSettings(clusterId), "advanced")
+                .getOrDefault("external_registries", List.of()));
+    }
+
+    @Transactional
+    public void updateExternalRegistries(long clusterId, List<Map<String, Object>> incoming) {
+        Cluster cluster = clusters.findByIdForUpdate(clusterId)
+                .orElseThrow(() -> ResourceNotFoundException.cluster(clusterId));
+        admission.requireConfigurationWritable(clusterId, cluster.isInstallationLocked());
+        Map<String, Object> advanced = group(mergedSettings(clusterId), "advanced");
+        List<ExternalRegistry> updated = registryCredentials.updateBindings(clusterId, incoming, externalRegistries(clusterId));
+        advanced.put("external_registries", ExternalRegistry.configuration(updated));
+        String serialized = serialize(advanced);
+        ClusterSetting setting = settings.findByClusterIdAndKey(clusterId, "advanced")
+                .orElseGet(() -> new ClusterSetting(cluster, "advanced", serialized));
+        setting.updateValue(serialized);
+        settings.saveAndFlush(setting);
     }
 
     @Transactional(readOnly = true)
@@ -112,7 +174,7 @@ public class ClusterSettingsService {
     private Map<String, Object> mergedSettings(long clusterId) {
         Map<String, Object> result = globalSettings();
         for (ClusterSetting setting : settings.findByClusterIdOrderByKey(clusterId)) {
-            mergeStoredSetting(result, setting.getKey(), decode(setting.getValue()));
+            mergeStoredSetting(result, setting.getKey(), decode(setting.getValue()), true);
         }
         return result;
     }
@@ -120,7 +182,7 @@ public class ClusterSettingsService {
     private Map<String, Object> globalSettings() {
         Map<String, Object> result = defaults();
         for (AppSetting setting : appSettings.findAllByOrderByKeyAsc()) {
-            mergeStoredSetting(result, setting.getKey(), decode(setting.getValue()));
+            mergeStoredSetting(result, setting.getKey(), decode(setting.getValue()), false);
         }
         return result;
     }
@@ -136,11 +198,17 @@ public class ClusterSettingsService {
         appSettings.flush();
     }
 
-    private void mergeStoredSetting(Map<String, Object> target, String key, Object value) {
+    private void mergeStoredSetting(Map<String, Object> target, String key, Object value, boolean clusterScoped) {
         if (!allowedGroups().contains(key) || !(value instanceof Map<?, ?> raw)) return;
         Map<String, Object> permitted;
         try {
-            permitted = permittedGroup(key, raw);
+            permitted = permittedGroup(key, raw, true);
+            if (!clusterScoped && permitted.containsKey("external_registries")) {
+                List<ExternalRegistry> registries = ExternalRegistry.parse(permitted.get("external_registries"));
+                if (registries.stream().anyMatch(item -> !item.credentialRef().isBlank())) {
+                    permitted.remove("external_registries");
+                }
+            }
         } catch (IllegalArgumentException ignored) {
             return;
         }
@@ -170,6 +238,10 @@ public class ClusterSettingsService {
     }
 
     private static Map<String, Object> permittedGroup(String group, Map<?, ?> raw) {
+        return permittedGroup(group, raw, false);
+    }
+
+    private static Map<String, Object> permittedGroup(String group, Map<?, ?> raw, boolean stored) {
         Map<String, Object> permitted = new LinkedHashMap<>();
         Set<String> allowed = allowedKeys(group);
         for (Map.Entry<?, ?> entry : raw.entrySet()) {
@@ -178,7 +250,8 @@ public class ClusterSettingsService {
             if (!allowed.contains(key)) continue;
             Object value = entry.getValue();
             if ("advanced".equals(group) && "external_registries".equals(key)) {
-                permitted.put(key, ExternalRegistry.configuration(ExternalRegistry.parse(value)));
+                permitted.put(key, ExternalRegistry.configuration(stored ? ExternalRegistry.parse(value)
+                        : anonymousRegistries(value, false)));
                 continue;
             }
             boolean valid = "advanced".equals(group)
@@ -193,6 +266,26 @@ public class ClusterSettingsService {
         return Set.of("paths", "env", "advanced");
     }
 
+    private static List<ExternalRegistry> anonymousRegistries(Object value, boolean global) {
+        if (!(value instanceof List<?> entries)) throw new IllegalArgumentException("外部镜像仓库必须是数组");
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (Object item : entries) {
+            if (!(item instanceof Map<?, ?> entry)
+                    || !Set.of("address", "skip_verify", "auth_enabled", "has_credentials").containsAll(entry.keySet())
+                    || (entry.containsKey("auth_enabled") && !(entry.get("auth_enabled") instanceof Boolean))
+                    || (entry.containsKey("has_credentials") && !(entry.get("has_credentials") instanceof Boolean))
+                    || (global && (Boolean.TRUE.equals(entry.get("auth_enabled"))
+                            || Boolean.TRUE.equals(entry.get("has_credentials"))))) {
+                throw new IllegalArgumentException("通用设置仅接受仓库地址和 TLS 配置，认证必须通过集群配置接口管理");
+            }
+            Map<String, Object> registry = new LinkedHashMap<>();
+            registry.put("address", entry.get("address"));
+            if (entry.containsKey("skip_verify")) registry.put("skip_verify", entry.get("skip_verify"));
+            result.add(registry);
+        }
+        return ExternalRegistry.parse(result);
+    }
+
     private static Set<String> allowedKeys(String group) {
         return switch (group) {
             case "paths" -> Set.of("k8s_home", "install_media", "arch", "repo_source",
@@ -204,15 +297,20 @@ public class ClusterSettingsService {
     }
 
     private static void rejectSensitiveKey(String key) {
+        if ("has_credentials".equals(key)) return;
         String value = key == null ? "" : key.toLowerCase(java.util.Locale.ROOT);
         for (String forbidden : Set.of("password", "passphrase", "private_key", "secret", "token", "credential")) {
             if (value.contains(forbidden)) {
-                throw new IllegalArgumentException("不允许敏感设置项: " + key);
+                throw new IllegalArgumentException("不允许敏感设置项: " + forbidden);
             }
         }
     }
 
     private static void rejectSensitiveKeys(Object value) {
+        if (value instanceof java.util.List<?> list) {
+            list.forEach(ClusterSettingsService::rejectSensitiveKeys);
+            return;
+        }
         if (!(value instanceof Map<?, ?> map)) return;
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             if (entry.getKey() instanceof String key) rejectSensitiveKey(key);
@@ -248,6 +346,12 @@ public class ClusterSettingsService {
         expandInPlace(env, variables);
         result.put("paths", paths);
         result.put("env", new LinkedHashMap<>(env));
+        Map<String, Object> advanced = group(result, "advanced");
+        if (advanced.containsKey("external_registries")) {
+            advanced.put("external_registries", ExternalRegistry.publicConfiguration(
+                    ExternalRegistry.parse(advanced.get("external_registries"))));
+        }
+        result.put("advanced", advanced);
         return result;
     }
 

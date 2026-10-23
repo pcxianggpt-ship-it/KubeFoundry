@@ -99,8 +99,14 @@ awk '
     }
 ' "${containerd_config}" > "${containerd_registry_config}"
 mv -f -- "${containerd_registry_config}" "${containerd_config}"
+kf_external_registry_auth_config >> "${containerd_config}" \
+    || { log_error "外部镜像仓库认证参数无效或凭据未安全下发"; exit 1; }
+if ! containerd --config "${containerd_config}" config dump >/dev/null 2>&1; then
+    log_error "containerd 配置格式检查失败，请检查模板和仓库配置"
+    exit 1
+fi
 kf_install_replacement "${containerd_config}" /etc/containerd/config.toml \
-    containerd.config 0644 || { log_error "containerd 配置存在未受管变更"; exit 1; }
+    containerd.config 0600 || { log_error "containerd 配置存在未受管变更"; exit 1; }
 
 # 安装buildkit
 tar Cxzvf /usr/local buildkit-v0.25.2.linux-${ARCH}.tar.gz

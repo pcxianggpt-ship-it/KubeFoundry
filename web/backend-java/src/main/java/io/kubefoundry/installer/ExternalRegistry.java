@@ -10,15 +10,33 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
-/** A direct, credential-free registry origin. The authority is also its certs.d namespace. */
-public record ExternalRegistry(String address, @JsonProperty("skip_verify") boolean skipVerify) {
+/** A registry origin and optional immutable credential reference; never contains a secret. */
+public record ExternalRegistry(String address, @JsonProperty("skip_verify") boolean skipVerify,
+        @JsonProperty("credential_ref") @JsonInclude(JsonInclude.Include.NON_EMPTY) String credentialRef) {
+
+    public ExternalRegistry(String address, boolean skipVerify) {
+        this(address, skipVerify, null);
+    }
 
     public ExternalRegistry {
+        credentialRef = credentialRef == null ? "" : credentialRef;
         address = normalizeAddress(address);
         if (address.startsWith("http://") && skipVerify) {
             throw new IllegalArgumentException("HTTP 仓库不支持跳过证书校验");
+        }
+        if (!credentialRef.isEmpty()) {
+            try {
+                if (!UUID.fromString(credentialRef).toString().equals(credentialRef)) {
+                    throw new IllegalArgumentException();
+                }
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("外部镜像仓库凭据引用无效");
+            }
         }
     }
 
@@ -37,15 +55,17 @@ public record ExternalRegistry(String address, @JsonProperty("skip_verify") bool
             if (item instanceof ExternalRegistry existing) {
                 registry = existing;
             } else if (item instanceof Map<?, ?> entry
-                    && entry.keySet().stream().allMatch(Set.of("address", "skip_verify")::contains)
+                    && entry.keySet().stream().allMatch(Set.of("address", "skip_verify", "credential_ref")::contains)
                     && entry.get("address") instanceof String address
-                    && (!entry.containsKey("skip_verify") || entry.get("skip_verify") instanceof Boolean)) {
-                registry = new ExternalRegistry(address, Boolean.TRUE.equals(entry.get("skip_verify")));
+                    && (!entry.containsKey("skip_verify") || entry.get("skip_verify") instanceof Boolean)
+                    && (!entry.containsKey("credential_ref") || entry.get("credential_ref") instanceof String)) {
+                registry = new ExternalRegistry(address, Boolean.TRUE.equals(entry.get("skip_verify")),
+                        (String) entry.get("credential_ref"));
             } else {
-                throw new IllegalArgumentException("外部镜像仓库仅支持 address 和布尔值 skip_verify");
+                throw new IllegalArgumentException("外部镜像仓库配置字段或类型无效");
             }
             if (!seen.add(registry.authority())) {
-                throw new IllegalArgumentException("外部镜像仓库地址重复: " + registry.authority());
+                throw new IllegalArgumentException("外部镜像仓库地址重复");
             }
             result.add(registry);
         }
@@ -53,8 +73,20 @@ public record ExternalRegistry(String address, @JsonProperty("skip_verify") bool
     }
 
     public static List<Map<String, Object>> configuration(List<ExternalRegistry> registries) {
+        return registries.stream().map(item -> {
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("address", item.address());
+            value.put("skip_verify", item.skipVerify());
+            if (!item.credentialRef().isBlank()) value.put("credential_ref", item.credentialRef());
+            return value;
+        }).toList();
+    }
+
+    public static List<Map<String, Object>> publicConfiguration(List<ExternalRegistry> registries) {
         return registries.stream().map(item -> Map.<String, Object>of(
-                "address", item.address(), "skip_verify", item.skipVerify())).toList();
+                "address", item.address(), "skip_verify", item.skipVerify(),
+                "auth_enabled", !item.credentialRef().isBlank(),
+                "has_credentials", !item.credentialRef().isBlank())).toList();
     }
 
     private static String normalizeAddress(String value) {

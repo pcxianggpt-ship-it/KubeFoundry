@@ -33,7 +33,8 @@ public class RuntimeEnvRenderer {
         values.put("KF_DUAL_STACK", settings.dualStackEnabled() ? "Y" : "N");
         values.put("KF_ETCD_DATA_DIR", settings.etcdDataDir());
         values.put("KF_EXTERNAL_REGISTRIES", settings.externalRegistries().stream()
-                .map(item -> item.address() + "\t" + item.skipVerify())
+                .map(item -> item.address() + "\t" + item.skipVerify()
+                        + (item.credentialRef().isEmpty() ? "" : "\ttrue"))
                 .collect(java.util.stream.Collectors.joining("\n")));
         values.put("KF_INSTALL_MEDIA", settings.installMedia());
         values.put("KF_K8S_HOME", settings.k8sHome());

@@ -1,7 +1,7 @@
 <template>
   <section>
     <div class="section-heading"><div><p class="section-kicker">01 / 集群信息</p><h2>集群信息</h2></div>
-      <el-button data-testid="save-cluster" type="primary" :loading="saving" :disabled="locked || !form.name.trim()" @click="submit">保存并下一步</el-button>
+      <el-button data-testid="save-cluster" type="primary" :loading="saving" :disabled="locked || saving || !form.name.trim()" @click="submit">保存并下一步</el-button>
     </div>
     <el-alert
       v-if="locked"
@@ -27,7 +27,7 @@
 <script setup>
 import { reactive, ref, watch } from 'vue';
 import ExternalRegistriesForm from './ExternalRegistriesForm.vue';
-import { normalizeExternalRegistries } from './externalRegistries';
+import { createExternalRegistryDraft, normalizeExternalRegistries } from './externalRegistries';
 const props = defineProps({ cluster: { type: Object, required: true }, saving: Boolean, locked: Boolean });
 const emit = defineEmits(['save']);
 const defaults = { name: '', description: '', k8s_version: '1.30.14', kubernetes_work_dir: '/data/k8s_install', image_registry_type: 'REGISTRY' };
@@ -35,7 +35,7 @@ const form = reactive({ ...defaults });
 const registryError = ref('');
 watch(() => props.cluster, value => {
   Object.assign(form, defaults, value || {});
-  form.external_registries = (value?.external_registries || []).map(item => ({ ...item }));
+  form.external_registries = (value?.external_registries || []).map(createExternalRegistryDraft);
   registryError.value = '';
 }, { immediate: true, deep: true });
 function submit() {

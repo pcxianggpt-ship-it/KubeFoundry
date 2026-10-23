@@ -171,21 +171,27 @@ kf_replace_managed_block() {
     mv -f "${temporary}" "${target}"
 }
 
-# 外部仓库输入仅接受 origin<TAB>skip_verify，每行一项；不执行或展开输入。
+# 旧格式为 origin<TAB>skip_verify；认证项追加<TAB>true，不包含凭据。
 kf_validate_external_registries() {
-    local builtin_ip="${1:-}" builtin_port="${2:-5000}" line address skip_verify extra
+    local builtin_ip="${1:-}" builtin_port="${2:-5000}" line address skip_verify auth_enabled extra
     local authority host port label ipv6 group count compressed
     local -a groups=() labels=()
     local -A seen=()
     KF_EXTERNAL_REGISTRY_ADDRESSES=()
     KF_EXTERNAL_REGISTRY_AUTHORITIES=()
     KF_EXTERNAL_REGISTRY_SKIP_VERIFY=()
+    KF_EXTERNAL_REGISTRY_AUTH_ENABLED=()
     KF_EXTERNAL_REGISTRY_COUNT=0
     [ -n "${KF_EXTERNAL_REGISTRIES:-}" ] || return 0
     while IFS= read -r line; do
         [[ "${line}" == *$'\t'* && "${line}" != *$'\r'* ]] || return 1
-        IFS=$'\t' read -r address skip_verify extra <<< "${line}"
-        [ "${line}" = "${address}"$'\t'"${skip_verify}" ] || return 1
+        IFS=$'\t' read -r address skip_verify auth_enabled extra <<< "${line}"
+        if [ "${line}" = "${address}"$'\t'"${skip_verify}" ]; then
+            auth_enabled=false
+        else
+            [ "${line}" = "${address}"$'\t'"${skip_verify}"$'\t'"${auth_enabled}" ] || return 1
+            [[ "${auth_enabled}" = true || "${auth_enabled}" = false ]] || return 1
+        fi
         [[ "${skip_verify}" = true || "${skip_verify}" = false ]] || return 1
         [[ "${address}" =~ ^https?:// ]] || return 1
         authority="${address#*://}"
@@ -239,9 +245,75 @@ kf_validate_external_registries() {
         KF_EXTERNAL_REGISTRY_ADDRESSES+=("${address}")
         KF_EXTERNAL_REGISTRY_AUTHORITIES+=("${authority}")
         KF_EXTERNAL_REGISTRY_SKIP_VERIFY+=("${skip_verify}")
+        KF_EXTERNAL_REGISTRY_AUTH_ENABLED+=("${auth_enabled}")
         KF_EXTERNAL_REGISTRY_COUNT=$((KF_EXTERNAL_REGISTRY_COUNT + 1))
         [ "${KF_EXTERNAL_REGISTRY_COUNT}" -le 64 ] || return 1
     done <<< "${KF_EXTERNAL_REGISTRIES}"
+}
+
+# 凭据由管理端单独下发；严格匹配仓库列表，不把输入当作 Shell 或 TOML 执行。
+kf_load_external_registry_auth() {
+    local file="${KF_EXTERNAL_REGISTRY_AUTH_FILE:-}" index authority token line decoded canonical expected=0
+    local -A required=() seen=()
+    KF_EXTERNAL_REGISTRY_AUTH_TOKENS=()
+    KF_EXTERNAL_REGISTRY_AUTH_COUNT=0
+    for ((index=0; index<${KF_EXTERNAL_REGISTRY_COUNT:-0}; index++)); do
+        KF_EXTERNAL_REGISTRY_AUTH_TOKENS+=("")
+        if [ "${KF_EXTERNAL_REGISTRY_AUTH_ENABLED[index]}" = true ]; then
+            required["${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}"]="${index}"
+            expected=$((expected + 1))
+        fi
+    done
+    KF_EXTERNAL_REGISTRY_AUTH_COUNT="${expected}"
+    if [ -z "${file}" ]; then [ "${expected}" -eq 0 ]; return; fi
+    [ -f "${file}" ] && [ ! -L "${file}" ] || return 1
+    [ "$(stat -c '%a' "${file}")" = 600 ] && [ "$(stat -c '%u' "${file}")" = "$(id -u)" ] || return 1
+    [ "$(stat -c '%s' "${file}")" -le 1048576 ] || return 1
+    while IFS= read -r line || [ -n "${line}" ]; do
+        IFS=$'\t' read -r authority token <<< "${line}"
+        [ "${line}" = "${authority}"$'\t'"${token}" ] || return 1
+        [ -n "${authority}" ] || return 1
+        [ -n "${required[${authority}]:-}" ] && [ -z "${seen[${authority}]:-}" ] || return 1
+        [[ "${token}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && [ "${#token}" -le 8192 ] || return 1
+        decoded="$(printf '%s' "${token}" | base64 --decode 2>/dev/null)" || return 1
+        canonical="$(printf '%s' "${decoded}" | base64 | tr -d '\n')" || return 1
+        [ "${canonical}" = "${token}" ] && [[ "${decoded}" = *:* ]] || return 1
+        [[ "${decoded}" != *[$'\x01'-$'\x1f'$'\x7f']* ]] || return 1
+        [[ -n "${decoded%%:*}" && -n "${decoded#*:}" ]] || return 1
+        index="${required[${authority}]}"
+        KF_EXTERNAL_REGISTRY_AUTH_TOKENS[index]="${token}"
+        seen["${authority}"]=1
+    done < "${file}"
+    [ "${#seen[@]}" -eq "${expected}" ]
+}
+
+kf_external_registry_auth_config() {
+    local index
+    kf_load_external_registry_auth || return 1
+    [ "${KF_EXTERNAL_REGISTRY_AUTH_COUNT}" -gt 0 ] || return 0
+    printf '\n%s\n' '# BEGIN KubeFoundry external registry authentication'
+    for ((index=0; index<KF_EXTERNAL_REGISTRY_COUNT; index++)); do
+        [ "${KF_EXTERNAL_REGISTRY_AUTH_ENABLED[index]}" = true ] || continue
+        printf '[plugins."io.containerd.grpc.v1.cri".registry.configs."%s".auth]\n  auth = "%s"\n' \
+            "${KF_EXTERNAL_REGISTRY_AUTHORITIES[index]}" "${KF_EXTERNAL_REGISTRY_AUTH_TOKENS[index]}"
+    done
+    printf '%s\n' '# END KubeFoundry external registry authentication'
+}
+
+kf_verify_external_registry_auth() {
+    local config="$1" expected actual
+    expected="$(kf_external_registry_auth_config)" || return 1
+    [ -f "${config}" ] && [ ! -L "${config}" ] || return 1
+    if [ -n "${expected}" ]; then
+        [ "$(stat -c '%a' "${config}")" = 600 ] && [ "$(stat -c '%u' "${config}")" = "$(id -u)" ] || return 1
+    fi
+    actual="$(awk '
+        /^# BEGIN KubeFoundry external registry authentication$/ { if (inside || seen++) exit 1; inside = 1; print "" }
+        inside { print }
+        /^# END KubeFoundry external registry authentication$/ { if (!inside) exit 1; inside = 0 }
+        END { if (inside) exit 1 }
+    ' "${config}")" || return 1
+    [ "${actual}" = "${expected}" ]
 }
 
 kf_external_registry_config() {

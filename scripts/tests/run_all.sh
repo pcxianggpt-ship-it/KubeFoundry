@@ -34,6 +34,7 @@ tests=(
     test_reset_containers.sh
     test_standalone_step.sh
     test_external_registries.sh
+    test_external_registry_auth.sh
     test_component_lifecycle.sh
     test_verify_contract.sh
     test_web_package_deploy.sh
