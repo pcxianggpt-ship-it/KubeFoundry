@@ -37,7 +37,6 @@
       <WarningFilled /><div><h2>任务恢复失败</h2><p>{{ errorMessage }}</p></div><el-button data-testid="retry-job" :icon="Refresh" @click="loadSnapshot(true)">重新加载</el-button>
     </section>
     <template v-else>
-      <InstalledComponentVersions v-if="job.job_type === 'install' && terminal" :job-id="job.id" />
       <el-alert v-if="resumeError" class="execution-notice" data-testid="resume-error" :title="resumeError" type="error" show-icon :closable="false" />
       <section v-if="job.source_job_id" class="job-lineage execution-notice" :aria-label="`${retryKind}任务来源`">
         <div><strong>此任务由任务 #{{ job.source_job_id }} {{ retryKind }}创建</strong><p>来源任务保持只读，可返回查看原失败现场。</p></div>
@@ -56,6 +55,8 @@
           </div>
         </aside>
         <section class="execution-detail" aria-label="执行详情">
+          <InstalledComponentVersions v-if="selectedVersionStep" :report="versionReport" :loading="versionsLoading" :error="versionsError" @retry="refreshVersions" />
+          <template v-else>
           <div class="execution-node-heading">
             <h2>节点执行情况</h2>
             <el-button v-if="job.status === 'failed'" class="locate-failure-button" data-testid="locate-failure" link type="danger" @click="locateFailure">定位失败位置</el-button>
@@ -72,6 +73,7 @@
               <el-button data-testid="refresh-job-snapshot" :icon="Refresh" aria-label="刷新任务快照" title="刷新快照" @click="loadSnapshot(true)" />
             </template>
           </LiveLogViewer>
+          </template>
         </section>
       </div>
     </template>
@@ -88,6 +90,7 @@ import LiveLogViewer from '../components/jobs/LiveLogViewer.vue';
 import StepStatusIcon from '../components/jobs/StepStatusIcon.vue';
 import InstalledComponentVersions from '../components/jobs/InstalledComponentVersions.vue';
 import { groupDeploymentUnits } from '../components/jobs/deploymentUnits';
+import { COMPONENT_VERSION_STEP_ID, useComponentVersionStep } from '../components/jobs/useComponentVersionStep';
 import { mergeJobLogs } from '../components/jobs/jobLogs';
 import { canResumeJob, executionStatusTone, isTerminalJob, jobStatusLabel } from '../components/jobs/jobStatus';
 import { getCluster, getClusterJob, getJob, getJobLogs, getJobSteps, listNodes, resumeInstallJob, rerunInstallJob } from '../api/client';
@@ -103,9 +106,19 @@ const nodeDetails = ref([]); const updatedAt = ref('');
 let eventSource; let logId = 0; let loadSequence = 0;
 
 const terminal = computed(() => isTerminalJob(job.value.status));
+const { report: versionReport, loading: versionsLoading, error: versionsError, refresh: refreshVersions, unit: versionUnit } = useComponentVersionStep(job, stages);
+const selectedVersionStep = computed(() => Boolean(versionUnit.value) && selectedStageId.value === COMPONENT_VERSION_STEP_ID);
 const completedSteps = computed(() => stages.value.filter((stage) => ['success', 'skipped'].includes(stage.status)).length);
 const progress = computed(() => stages.value.length ? Math.round(completedSteps.value / stages.value.length * 100) : 0);
-const deploymentUnits = computed(() => groupDeploymentUnits(stages.value));
+const deploymentUnits = computed(() => {
+  const units = groupDeploymentUnits(stages.value);
+  if (versionUnit.value) {
+    const backupIndex = units.findIndex(unit => unit.key === 'etcd_backup'
+      || unit.steps.some(step => step.step_key === '44-setup-etcd-backup' || step.key === '44-setup-etcd-backup'));
+    units.splice(backupIndex < 0 ? units.length : backupIndex + 1, 0, versionUnit.value);
+  }
+  return units;
+});
 const statusTone = computed(() => executionStatusTone(job.value.status));
 const progressState = computed(() => ['failed', 'interrupted'].includes(job.value.status)
   ? 'exception' : ['success', 'partial_success'].includes(job.value.status) ? 'success' : undefined);

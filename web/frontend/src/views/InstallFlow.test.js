@@ -317,6 +317,116 @@ describe('安装流程', () => {
     expect(FakeEventSource.instances).toHaveLength(2);
   });
 
+  it('组件版本验证位于 etcd 备份之后，选中才在执行详情展示版本', async () => {
+    getJob.mockResolvedValue({ id: 99, cluster_id: 42, job_type: 'install', status: 'success' });
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [
+      { id: 10, name: '安装运行时', order: 1, stage_key: 'container_runtime', stage_order: 2, status: 'success', nodes: [] },
+      { id: 44, name: '配置并验证 etcd 备份', order: 2, stage_key: 'etcd_backup', stage_order: 12, status: 'success', nodes: [] }
+    ] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    getJobComponentVersions.mockResolvedValue({ available: true, message: '实际检测结果', items: [
+      { key: 'runtime:cp', name: 'containerd', target: 'cp-1', planned: '1.7.18', actual: '1.7.18', status: 'matched' }
+    ] });
+    const { wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/99');
+
+    expect(wrapper.findAll('.deployment-unit-toggle').map(button => button.attributes('data-testid'))).toEqual([
+      'deployment-unit-container_runtime', 'deployment-unit-etcd_backup', 'deployment-unit-component-version-verification'
+    ]);
+    expect(wrapper.find('.installed-versions').exists()).toBe(false);
+    expect(wrapper.get('.execution-hero-meta').text()).toContain('2 / 2 步骤');
+    await wrapper.get('[data-testid="deployment-unit-component-version-verification"]').trigger('click');
+    await wrapper.get('[data-testid="job-stage-component-version-verification"]').trigger('click');
+    expect(wrapper.get('.execution-detail .installed-versions').text()).toContain('1.7.18');
+    expect(wrapper.find('.execution-node-heading').exists()).toBe(false);
+    expect(wrapper.find('.live-log-viewer').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="job-stage-component-version-verification"]').attributes('aria-current')).toBe('step');
+
+    await wrapper.get('[data-testid="deployment-unit-etcd_backup"]').trigger('click');
+    await wrapper.get('[data-testid="job-stage-44"]').trigger('click');
+    expect(wrapper.find('.installed-versions').exists()).toBe(false);
+    expect(wrapper.get('.execution-node-heading').text()).toContain('节点执行情况');
+    expect(wrapper.find('.live-log-viewer').exists()).toBe(true);
+  });
+
+  it('安装结束后读取版本报告，存在不一致或未验证项时提示待核查', async () => {
+    getJob.mockResolvedValue({ id: 99, cluster_id: 42, job_type: 'install', status: 'running' });
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [{ id: 44, name: '配置并验证 etcd 备份', order: 1, status: 'running', nodes: [] }] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    const { wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/99');
+    expect(getJobComponentVersions).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="deployment-unit-component-version-verification"]').text()).toContain('等待安装完成');
+
+    getJob.mockResolvedValue({ id: 99, cluster_id: 42, job_type: 'install', status: 'success' });
+    getJobComponentVersions.mockResolvedValue({ available: true, items: [
+      { key: 'runtime:cp', name: 'containerd', planned: '1.7.18', actual: '1.7.19', status: 'mismatch' },
+      { key: 'app:pod', name: 'Kubemate', planned: '1.30.2.7', actual: '', status: 'unverified' }
+    ] });
+    FakeEventSource.instances[0].emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    expect(getJobComponentVersions).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="deployment-unit-component-version-verification"]').text()).toContain('待核查');
+    expect(wrapper.get('.execution-current-status').text()).toBe('安装成功');
+  });
+
+  it('历史任务未采集与版本查询失败明确显示，查询可单独重试', async () => {
+    getJob.mockResolvedValue({ id: 99, cluster_id: 42, job_type: 'install', status: 'failed' });
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    getJobComponentVersions.mockRejectedValueOnce(new Error('暂时无法读取'));
+    const { wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/99');
+    expect(wrapper.get('[data-testid="deployment-unit-component-version-verification"]').text()).toContain('读取失败');
+    await wrapper.get('[data-testid="deployment-unit-component-version-verification"]').trigger('click');
+    await wrapper.get('[data-testid="job-stage-component-version-verification"]').trigger('click');
+    expect(wrapper.get('.installed-versions [role="alert"]').text()).toContain('暂时无法读取');
+
+    getJobComponentVersions.mockResolvedValue({ available: false, items: [], message: '该历史任务未采集组件版本' });
+    await wrapper.get('.installed-versions button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.installed-versions').text()).toContain('该历史任务未采集组件版本');
+    expect(wrapper.get('[data-testid="deployment-unit-component-version-verification"]').text()).toContain('未采集');
+  });
+
+  it('切换任务后忽略旧任务迟到的版本报告，组件任务不显示版本步骤', async () => {
+    getJob.mockImplementation(async id => ({ id: Number(id), cluster_id: 42, job_type: Number(id) === 99 ? 'install' : 'component_deploy', status: 'success' }));
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    let resolveVersions;
+    getJobComponentVersions.mockReturnValue(new Promise(resolve => { resolveVersions = resolve; }));
+    const { router, wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/99');
+    await router.push('/cluster-install/42/jobs/100');
+    await flushPromises();
+    resolveVersions({ available: true, items: [{ key: 'old', name: '旧任务版本', status: 'matched' }] });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="deployment-unit-component-version-verification"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('旧任务版本');
+  });
+
+  it('两个安装任务之间切换时，迟到的旧版本结果不会覆盖新任务', async () => {
+    getJob.mockImplementation(async id => ({ id: Number(id), cluster_id: 42, job_type: 'install', status: 'success' }));
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群' });
+    getJobSteps.mockResolvedValue({ items: [] });
+    getJobLogs.mockResolvedValue({ items: [] });
+    let resolveOldVersions;
+    getJobComponentVersions.mockReturnValueOnce(new Promise(resolve => { resolveOldVersions = resolve; }));
+    getJobComponentVersions.mockResolvedValueOnce({ available: true, items: [
+      { key: 'current', name: '新任务组件', actual: '2.0.0', status: 'matched' }
+    ] });
+    const { router, wrapper } = await mountAt(JobExecutionView, '/cluster-install/42/jobs/99');
+    await router.push('/cluster-install/42/jobs/100');
+    await flushPromises();
+    resolveOldVersions({ available: true, items: [{ key: 'old', name: '旧任务组件', status: 'mismatch' }] });
+    await flushPromises();
+    await wrapper.get('[data-testid="deployment-unit-component-version-verification"]').trigger('click');
+    await wrapper.get('[data-testid="job-stage-component-version-verification"]').trigger('click');
+    expect(wrapper.get('.installed-versions').text()).toContain('新任务组件');
+    expect(wrapper.get('.installed-versions').text()).not.toContain('旧任务组件');
+    expect(wrapper.get('[data-testid="deployment-unit-component-version-verification"]').text()).toContain('全部一致');
+  });
+
   it('执行中接收批量日志并按步骤归属展示，快照重放不重复', async () => {
     getJob.mockResolvedValue({ id: 106, cluster_id: 42, job_type: 'install', status: 'running' });
     getCluster.mockResolvedValue({ id: 42, name: '调试集群' });
@@ -384,7 +494,7 @@ describe('安装流程', () => {
 
     expect(wrapper.get('[data-testid="deployment-unit-container_runtime"]').attributes('aria-expanded')).toBe('true');
     expect(wrapper.get('[data-testid="deployment-unit-host_preparation"]').attributes('aria-expanded')).toBe('false');
-    expect(wrapper.text()).toContain('2 个单元 · 2 个步骤');
+    expect(wrapper.text()).toContain('3 个单元 · 2 个步骤');
     await wrapper.get('[data-testid="locate-failure"]').trigger('click');
     await flushPromises();
     expect(wrapper.get('[data-testid="job-stage-20"]').classes()).toContain('is-selected');

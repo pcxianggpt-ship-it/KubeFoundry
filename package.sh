@@ -14,6 +14,7 @@ unset KF_PACKAGE_BASH_REEXEC
 #===============================================================================
 
 set -euo pipefail
+umask 022
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${KF_DIST_DIR:-${PROJECT_ROOT}/dist}"
@@ -129,7 +130,8 @@ build_application() {
         tar --exclude='./target' -cf - .
     ) | (
         cd "${backend_build_dir}"
-        tar -xf -
+        # Windows 挂载盘通常呈现 0777；临时构建目录按当前账号和 umask 创建。
+        tar --no-same-owner --no-same-permissions -xf -
     )
     cp -a "${PROJECT_ROOT}/scripts/steps" "${backend_project_dir}/scripts/steps"
     cp -a "${PROJECT_ROOT}/scripts/verify" "${backend_project_dir}/scripts/verify"
@@ -145,7 +147,7 @@ build_application() {
         tar --exclude='./node_modules' --exclude='./dist' -cf - .
     ) | (
         cd "${frontend_build_dir}"
-        tar -xf -
+        tar --no-same-owner --no-same-permissions -xf -
     )
     (cd "${frontend_build_dir}" && npm "${npm_ci_args[@]}" && npm test && npm run build)
     cp "${backend_build_dir}/target/kubefoundry-backend-0.3.3.jar" \
