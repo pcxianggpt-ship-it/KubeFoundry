@@ -90,7 +90,8 @@ describe('安装流程', () => {
     getInstallPreview.mockResolvedValue({ confirmation_id: '0a58d402-2c2c-4dfb-9eb8-0f62d0242401', versions: [
       { key: 'kubernetes', name: 'Kubernetes', version: '1.30.14', kind: 'binary', source: '安装配置' },
       { key: 'containerd', name: 'containerd', version: '1.7.18', kind: 'binary', source: '离线介质' },
-      { key: 'kubemate', name: 'kubemate', version: '1.30.2.7', kind: 'image', reference: 'registry:5000/amarsoft/kubemate:1.30.2.7' }
+      { key: 'kubemate', name: 'kubemate', version: '1.30.2.7', kind: 'image', reference: 'registry:5000/amarsoft/kubemate:1.30.2.7' },
+      { key: 'kubemate:duplicate', name: 'Kubemate', version: 'v1.30.2.7', kind: 'image', reference: 'other-registry/amarsoft/kubemate:v1.30.2.7' }
     ] });
   });
 
@@ -228,6 +229,7 @@ describe('安装流程', () => {
     expect(wrapper.get('[data-testid="confirm-node-2"]').text()).toContain('10.0.0.2');
     expect(wrapper.text()).toContain('2 个单元、4 个步骤');
     expect(wrapper.text()).toContain('部署 NFS 组件');
+    expect(wrapper.findAll('[data-testid="planned-component-versions"] li')).toHaveLength(3);
     expect(startInstall).not.toHaveBeenCalled();
 
     await wrapper.get('[data-testid="deployment-unit-nfs"]').trigger('click');
@@ -240,6 +242,7 @@ describe('安装流程', () => {
     await flushPromises();
     expect(startInstall).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('本次确认版本');
+    expect(document.querySelectorAll('.el-dialog .component-version-list li')).toHaveLength(3);
     expect(document.body.textContent).toContain('1.7.18');
     expect(document.body.textContent).toContain('1.30.2.7');
     document.querySelector('[data-testid="cancel-install-confirmation"]').click();

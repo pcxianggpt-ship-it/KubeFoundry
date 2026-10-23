@@ -12,7 +12,7 @@
       >
         <span class="deployment-unit-index" aria-hidden="true">{{ index + 1 }}</span>
         <span class="deployment-unit-copy">
-          <strong>{{ unit.name }}</strong>
+          <strong :title="unit.name">{{ unit.name }}</strong>
           <small v-if="unit.summary.description">{{ unit.summary.description }}</small>
           <small v-else-if="unit.summary.status === 'planned'">{{ unit.summary.total }} 个步骤</small>
           <small v-else>{{ unit.summary.completed }} / {{ unit.summary.total }} 步骤</small>

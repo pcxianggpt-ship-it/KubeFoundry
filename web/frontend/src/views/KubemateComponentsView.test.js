@@ -15,7 +15,7 @@ vi.mock('../api/client', () => ({
 }));
 
 const groups = [
-  { key: 'nfs', name: 'NFS 存储', enabled: false, available: true, components: ['nfs_exports'], status: 'not_installed', config: {} },
+  { key: 'nfs', name: 'NFS 存储', enabled: false, available: true, components: ['nfs_exports', 'nfs_provisioner', 'worker_mount'], status: 'not_installed', config: {} },
   { key: 'kubemate', name: 'Kubemate 管理组件', enabled: false, available: true, components: ['kubemate_ui'], status: 'not_installed', config: {} },
   { key: 'traefik', name: 'Traefik 网关', enabled: true, available: true, components: ['traefik'], status: 'installed', config: {} },
   { key: 'storage_observability', name: '存储与日志套件', enabled: true, available: true, components: ['minio', 'loki', 'alloy'], status: 'not_installed', config: {} },
@@ -139,7 +139,7 @@ describe('KubemateComponentsView', () => {
 
   it('在组件名称后展示介质版本，兼容带 v 前缀和缺少版本的响应', async () => {
     listComponents.mockResolvedValue({ groups: groups.map(group => ({ ...group,
-      component_versions: { kubemate_ui: '1.30.2.7', traefik: 'v3.3.4', minio: 'RELEASE.2025-04-22T22-12-26Z' }
+      component_versions: { nfs_provisioner: '4.0.2', kubemate_ui: '1.30.2.7', traefik: 'v3.3.4', minio: 'RELEASE.2025-04-22T22-12-26Z' }
     })) });
     const wrapper = mount(KubemateComponentsView, {
       props: { clusterId: 42 }, global: { plugins: [ElementPlus] }
@@ -150,8 +150,7 @@ describe('KubemateComponentsView', () => {
     expect(wrapper.text()).not.toContain('Traefik vv');
     expect(wrapper.text()).toContain('MinIO RELEASE.2025-04-22T22-12-26Z');
     expect(wrapper.text()).toContain('Loki（版本待确认）');
-    expect(wrapper.text()).toContain('NFS exports');
-    expect(wrapper.text()).not.toContain('NFS exports（版本待确认）');
+    expect(wrapper.get('.component-group__identity p').text()).toBe('NFS Provisioner v4.0.2');
   });
 
   it('仅按组件组配置保存，不发送总开关', async () => {

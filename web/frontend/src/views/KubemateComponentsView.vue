@@ -48,7 +48,8 @@
                 <h3>{{ group.name }}</h3>
                 <el-tag size="small" :type="statusType(group.status)">{{ statusLabel(group.status) }}</el-tag>
               </div>
-              <p>{{ group.components.map(component => componentLabel(component, group.component_versions?.[component])).join('、') }}</p>
+              <p v-if="group.key === 'nfs'">{{ componentLabel('nfs_provisioner', group.component_versions?.nfs_provisioner) }}</p>
+              <p v-else>{{ group.components.map(component => componentLabel(component, group.component_versions?.[component])).join('、') }}</p>
               <small v-if="!group.available">脚本待完善，当前版本不可安装。</small>
             </div>
             <el-switch
