@@ -127,13 +127,26 @@ kf_install_replacement "${buildkit_config}" /etc/buildkit/buildkitd.toml \
     buildkit.config 0644 || { log_error "BuildKit 配置存在未受管变更"; exit 1; }
 
 systemctl daemon-reload
-buildkit_was_active=0
-if systemctl is-active --quiet buildkit.service; then
-    buildkit_was_active=1
+# 重装时可能从直接监听切换为 --addr fd://，必须同时重建 service/socket。
+buildkit_units=(buildkit.service)
+if systemctl cat buildkit.socket >/dev/null 2>&1; then
+    buildkit_units+=(buildkit.socket)
 fi
-systemctl enable buildkit.service --now
-if [ "${buildkit_was_active}" -eq 1 ]; then
-    systemctl restart buildkit.service
+if ! systemctl stop "${buildkit_units[@]}"; then
+    log_error "停止旧 BuildKit 服务或 socket 失败，未继续启动"
+    exit 1
+fi
+if [ "${#buildkit_units[@]}" -eq 2 ] && ! systemctl enable --now buildkit.socket; then
+    log_error "BuildKit socket 启动失败"
+    systemctl status buildkit.socket --no-pager -l >&2 || true
+    journalctl -u buildkit.socket -b -n 60 --no-pager >&2 || true
+    exit 1
+fi
+if ! systemctl enable buildkit.service --now; then
+    log_error "BuildKit 服务启动失败，以下为服务状态和最近日志"
+    systemctl status "${buildkit_units[@]}" --no-pager -l >&2 || true
+    journalctl -u buildkit.service -b -n 60 --no-pager >&2 || true
+    exit 1
 fi
 
 # 安装nerdctl

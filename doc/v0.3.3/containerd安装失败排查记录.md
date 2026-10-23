@@ -128,7 +128,7 @@ journalctl -u buildkit.socket -u buildkit.service -b -n 100 --no-pager -o cat
 - `16-install-containerd.sh` 在配置写入并重载单元后，先同时停止可用的 BuildKit service/socket，再显式启用并启动 socket，最后启用并启动 service；仅有直接监听 service、没有 socket 单元的介质仍按单服务方式处理。
 - 停止失败或 socket 启动失败立即中断。socket/service 启动失败会输出统一错误日志、systemd 状态以及最近 60 条 journal 日志；诊断命令自身失败不覆盖安装失败。
 - 新增 `scripts/tests/test_buildkit_service_activation.sh`，通过模拟 service/socket 绑定状态覆盖已有进程重装、首次安装、无 socket 的直接监听服务、重复执行，以及停止/socket/service 启动失败；原 BuildKit 配置回归调用此用例。
-- 当前 Windows 执行环境拒绝 Git Bash 创建运行所需的内核对象，WSL 返回 `Wsl/E_ACCESSDENIED`；未能执行 Bash 语法检查和回归测试。已核对本次文件为 LF，且 `git diff --check` 通过。
+- 2026-10-24 补充验证：已在 WSL 完成 Bash 语法检查，BuildKit 激活、仓库配置、BuildKit 重置及 containerd 数据目录四组回归测试通过。文件为 UTF-8/LF，`git diff --check` 通过；服务激活测试使用模拟 systemctl，真实节点重装效果仍待验证。
 - 本次没有连接节点执行恢复、没有重跑任务、没有打包或部署修正后的脚本。用户执行恢复并续跑后的结果待验证；未追加 Sol 专项复核。
 
 ## 8. 重置后全量安装的脚本根因与优化方案

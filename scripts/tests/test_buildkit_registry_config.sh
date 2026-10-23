@@ -25,7 +25,7 @@ buildkit_config_line=$(grep -nF \
     "${INSTALL_SCRIPT}" | cut -d: -f1)
 buildkit_start_line=$(grep -nF 'systemctl enable buildkit.service --now' "${INSTALL_SCRIPT}" | cut -d: -f1)
 [ "${buildkit_config_line}" -lt "${buildkit_start_line}" ]
-grep -Fq 'systemctl restart buildkit.service' "${INSTALL_SCRIPT}"
+bash "${PROJECT_ROOT}/scripts/tests/test_buildkit_service_activation.sh"
 
 grep -Fq 'buildkit.config\t/etc/buildkit/buildkitd.toml\t' "${VERIFY_SCRIPT}"
 grep -Fq 'systemctl is-active --quiet buildkit.service || missing "BuildKit 未运行"' "${VERIFY_SCRIPT}"
