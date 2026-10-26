@@ -2,6 +2,8 @@
 
 K8S 集群一键安装工具，支持通过网页流水线完成高可用集群部署。
 
+当前 v0.3.3 的完整页面操作见 [操作手册（含截图）](doc/v0.3.3/操作手册.md)，也可下载 [Word 版](doc/v0.3.3/操作手册.docx)或阅读 [PDF 版](doc/v0.3.3/操作手册.pdf)。
+
 Web Wizard v0.3.2 使用 Java 17、Spring Boot、H2 和 Vue 3，提供独立的“集群配置”和“集群安装”模块，复用 Bash step 脚本完成节点免密、预检查、Kubernetes 基础安装、Kubemate 组件安装、远程重置、实时日志与失败定位。目标服务器使用包内 Java 运行时，不要求安装 Java、Python、Node.js 或 `sshpass`。
 
 ## 功能特性
