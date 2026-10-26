@@ -133,11 +133,10 @@ extract_and_validate_package() {
     [ -n "${release_dir}" ] || { log_error "发布包中未找到发布目录"; return 1; }
     validate_extracted_links "${release_dir}" || return 1
     for path in runtime/bin/java runtime/.architecture app/kubefactory.jar web/index.html \
-        tools/helm-amd tools/helm-arm tools/yq_linux_amd64 tools/yq_linux_arm64 \
-        tools/etcdutl-amd64 tools/etcdutl-arm64 tools/etcd-LICENSE scripts/run-step.sh scripts/lib/logger.sh \
+        scripts/run-step.sh scripts/lib/logger.sh \
         scripts/steps scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh \
+        scripts/steps/phase2_k8s_base/29-install-helm.sh scripts/verify/phase2_k8s_base/verify-29-install-helm.sh \
         scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh \
-        templates/minio/kustomization.yaml templates/minio/tenant.yaml templates/minio/tenant.env.example \
         deploy.sh VERSION ARCHITECTURE; do
         [ -e "${release_dir}/${path}" ] || { log_error "发布包缺少: ${path}"; return 1; }
     done
@@ -153,27 +152,18 @@ extract_and_validate_package() {
 }
 
 install_release() {
-    local release_dir="$1" new_app="${DEPLOY_ROOT}/.app.new.$$" new_tools="${DEPLOY_ROOT}/.tools.new.$$"
-    local new_templates="${DEPLOY_ROOT}/.templates.new.$$"
+    local release_dir="$1" new_app="${DEPLOY_ROOT}/.app.new.$$"
     rm -rf "${new_app}"
-    rm -rf "${new_tools}"
-    rm -rf "${new_templates}"
     mkdir -p "${new_app}" "${DATA_DIR}" "${LOG_DIR}"
     chmod 0700 "${DATA_DIR}" "${LOG_DIR}"
     cp -a "${release_dir}/runtime" "${release_dir}/app" "${release_dir}/web" "${new_app}/"
     cp "${release_dir}/VERSION" "${release_dir}/ARCHITECTURE" "${new_app}/"
-    cp -a "${release_dir}/tools" "${new_tools}"
-    cp -a "${release_dir}/templates" "${new_templates}"
     rm -rf "${DEPLOY_ROOT}/scripts.new"
     cp -a "${release_dir}/scripts" "${DEPLOY_ROOT}/scripts.new"
     rm -rf "${DEPLOY_ROOT}/scripts"
     mv "${DEPLOY_ROOT}/scripts.new" "${DEPLOY_ROOT}/scripts"
     rm -rf "${APP_DIR}"
     mv "${new_app}" "${APP_DIR}"
-    rm -rf "${DEPLOY_ROOT}/tools"
-    mv "${new_tools}" "${DEPLOY_ROOT}/tools"
-    rm -rf "${DEPLOY_ROOT}/templates"
-    mv "${new_templates}" "${DEPLOY_ROOT}/templates"
 }
 
 # 仅接管当前部署目录的服务；旧名称先停用，防止两个进程打开同一数据库。

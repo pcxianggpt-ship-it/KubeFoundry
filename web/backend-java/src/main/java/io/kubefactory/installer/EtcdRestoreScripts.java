@@ -47,18 +47,23 @@ public class EtcdRestoreScripts {
         if (!java.util.Set.of("amd64", "arm64").contains(architecture)) {
             throw new IllegalArgumentException("不支持的 etcdutl 架构");
         }
-        Path versioned = projectRoot.resolve("tools/etcdutl-3.5.15-" + architecture);
-        Path generic = projectRoot.resolve("tools/etcdutl-" + architecture);
-        Path selected = Files.exists(versioned) ? versioned : generic;
-        return Files.isRegularFile(selected, LinkOption.NOFOLLOW_LINKS) ? selected : null;
+        for (String directory : java.util.List.of("kube-media/02.container_runtime", "tools")) {
+            for (String file : java.util.List.of("etcdutl-3.5.15-" + architecture, "etcdutl-" + architecture)) {
+                Path selected = projectRoot.resolve(directory).resolve(file);
+                if (Files.isRegularFile(selected, LinkOption.NOFOLLOW_LINKS)) return selected;
+            }
+        }
+        return null;
     }
 
     public Path yq(String architecture) {
         if (!java.util.Set.of("amd64", "arm64").contains(architecture)) {
             throw new IllegalArgumentException("不支持的 yq 架构");
         }
-        Path path = projectRoot.resolve("tools/yq_linux_" + architecture);
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("发行包缺少目标架构 yq");
-        return path;
+        for (String directory : java.util.List.of("kube-media/02.container_runtime", "tools")) {
+            Path path = projectRoot.resolve(directory).resolve("yq_linux_" + architecture);
+            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return path;
+        }
+        throw new IllegalArgumentException("离线介质缺少目标架构 yq，请准备 kube-media/02.container_runtime/yq_linux_" + architecture);
     }
 }

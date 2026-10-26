@@ -19,10 +19,15 @@ done
 [ -n "${checksum}" ] || { printf '[INFO] Helm 受管标记不存在\n'; exit 10; }
 [ ! -L /usr/local/bin/helm ] && [ "$(sha256sum /usr/local/bin/helm | awk '{print $1}')" = "${checksum}" ] \
     || { printf '[ERROR] Helm 文件与受管标记不匹配\n' >&2; exit 20; }
-timeout --foreground "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" /usr/local/bin/helm version --short >/dev/null 2>&1
+version=$(timeout --foreground "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" /usr/local/bin/helm version --short 2>/dev/null)
 status=$?
 case "${status}" in
-    0) printf '[SUCCESS] 受管 Helm 已就绪\n' ;;
+    0)
+        case "${version}" in
+            v4.0.0|v4.0.0+*) printf '[SUCCESS] 受管 Helm v4.0.0 已就绪\n' ;;
+            *) printf '[INFO] 受管 Helm 版本需要更新为 v4.0.0\n'; exit 10 ;;
+        esac
+        ;;
     124|137) printf '[ERROR] 验证命令超时\n' >&2; exit 21 ;;
     *) printf '[ERROR] Helm 版本查询失败\n' >&2; exit 20 ;;
 esac

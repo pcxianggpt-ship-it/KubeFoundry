@@ -77,7 +77,7 @@ public class ComponentDeploymentService {
             var root = media.projectRoot();
             planSteps.add(ComponentInstallService.readinessStep(root));
             planSteps.add(new InstallStep("29-install-helm", "准备组件管理工具", "kubemate_component",
-                    "primary_control_plane", root.resolve("scripts/steps/phase3_ecosystem/29-install-helm.sh"),
+                    "primary_control_plane", root.resolve("scripts/steps/phase2_k8s_base/29-install-helm.sh"),
                     null, "serial", 1, true, List.of(media.helmResource(snapshot)), List.of(), List.of(), "", null)
                     .withStage(new InstallStage("component_management_tools", "准备组件管理工具", 2), 1));
             int removalOrder = 0;

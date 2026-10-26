@@ -30,8 +30,11 @@ class ComponentPlanFactoryTest {
         assertThat(plan.steps()).allSatisfy(step -> {
             assertThat(step.type()).isEqualTo(InstallStep.StepType.INSTALL);
             assertThat(step.verifyScript()).isEqualTo(temporaryDirectory.resolve(
-                    "scripts/verify/phase3_ecosystem/verify-" + step.key() + ".sh").toAbsolutePath());
+                    "scripts/verify/" + ("29-install-helm".equals(step.key()) ? "phase2_k8s_base" : "phase3_ecosystem")
+                            + "/verify-" + step.key() + ".sh").toAbsolutePath());
         });
+        assertThat(plan.require("29-install-helm").script()).isEqualTo(temporaryDirectory.resolve(
+                "scripts/steps/phase2_k8s_base/29-install-helm.sh").toAbsolutePath());
     }
 
     @Test
@@ -170,7 +173,7 @@ class ComponentPlanFactoryTest {
     void installsHelmWithoutRequiringTheNotYetInitializedKubernetesApi() throws Exception {
         Path root = InstallPlanFactory.discoverProjectRoot(Path.of(""));
         assertThat(java.nio.file.Files.readString(root.resolve(
-                "scripts/steps/phase3_ecosystem/29-install-helm.sh")))
+                "scripts/steps/phase2_k8s_base/29-install-helm.sh")))
                 .contains("helm version --short").doesNotContain("helm list", "kubectl");
     }
 

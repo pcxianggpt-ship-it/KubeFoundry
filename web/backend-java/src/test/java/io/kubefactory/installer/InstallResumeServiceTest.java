@@ -93,9 +93,9 @@ class InstallResumeServiceTest {
         jdbc.update("delete from clusters");
 
         Path root = Path.of("target/install-resume-media");
-        Files.createDirectories(root.resolve("tools"));
+        Files.createDirectories(root.resolve("kube-media/02.container_runtime"));
         Files.createDirectories(root.resolve("kube-media/03.setup_file/v1.30.14/traefik/3.3"));
-        Files.writeString(root.resolve("tools/helm-amd"), "helm", StandardCharsets.UTF_8);
+        Files.writeString(root.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"), "helm", StandardCharsets.UTF_8);
         Files.writeString(root.resolve(
                 "kube-media/03.setup_file/v1.30.14/traefik/3.3/traefik.yaml"),
                 "apiVersion: v1\n", StandardCharsets.UTF_8);

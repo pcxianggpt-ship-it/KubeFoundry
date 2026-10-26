@@ -52,7 +52,7 @@ class ComponentInstallServiceTest {
     @BeforeEach
     void prepareComponentMedia() throws Exception {
         Path root = Path.of("target/component-install-media");
-        Path helm = root.resolve("tools/helm-amd");
+        Path helm = root.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz");
         Path traefik = root.resolve("kube-media/03.setup_file/v1.30.14/traefik/3.3");
         Files.createDirectories(helm.getParent());
         Files.createDirectories(traefik);
@@ -71,7 +71,7 @@ class ComponentInstallServiceTest {
         long jobId = service.submit(cluster.getId(), cluster.getComponentConfigVersion(), List.of(
                 new JobService.StepDefinition("安装 Traefik", 1, 1, true,
                         List.of(new JobService.NodeOperation(nodeId(cluster), () -> { })), "traefik")),
-                Map.of("tools/helm-amd", "b".repeat(64)));
+                Map.of("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz", "b".repeat(64)));
 
         assertThat(jobs.findById(jobId).orElseThrow().getType())
                 .isEqualTo(ComponentInstallationStateService.JOB_TYPE);
@@ -86,7 +86,7 @@ class ComponentInstallServiceTest {
         assertThat(payload.componentConfigurationVersion()).isEqualTo(cluster.getComponentConfigVersion());
         assertThat(payload.componentGroups()).extracting(InstallationSnapshotPayload.ComponentGroup::key)
                 .containsExactly("traefik");
-        assertThat(payload.mediaChecksums()).containsEntry("tools/helm-amd", "b".repeat(64));
+        assertThat(payload.mediaChecksums()).containsEntry("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz", "b".repeat(64));
         assertThat(snapshot.getSnapshotJson()).doesNotContain("password", "token", "secret");
         verify(executor).submit(any());
 

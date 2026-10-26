@@ -4,30 +4,57 @@
 # 脚本名称：29-install-helm.sh
 # 功能：在主控制节点离线安装 KubeFactory 受管 Helm
 # 作者：KubeFactory Team
-# 版本：0.3.0
+# 版本：0.3.3
 #===============================================================================
 
 set -o errexit -o nounset -o pipefail
 
 : "${KF_COMPONENT_RESOURCE_DIR:?缺少任务组件资源目录}"
 : "${KF_HELM_SHA256:?缺少 Helm SHA-256 校验和}"
+: "${ARCH:?缺少节点架构}"
 
-helm_source="${KF_COMPONENT_RESOURCE_DIR}/helm"
+case "${ARCH}" in
+    amd64|arm64) ;;
+    *) log_error "不支持的 Helm 架构: ${ARCH}"; exit 1 ;;
+esac
+helm_archive="${KF_COMPONENT_RESOURCE_DIR}/helm-v4.0.0-linux-${ARCH}.tar.gz"
 marker_dir="/usr/local/lib/kubefactory"
 marker_file="${marker_dir}/helm.sha256"
 # 旧品牌目录只作为兼容读取的所有权证据，新安装仅写新目录。
 legacy_marker_file="/usr/local/lib/kubefoundry/helm.sha256"
 
-if [ ! -f "${helm_source}" ]; then
-    log_error "Helm 离线介质不存在: ${helm_source}"
+if [ ! -f "${helm_archive}" ] || [ -L "${helm_archive}" ]; then
+    log_error "Helm 离线介质不存在或不是普通文件: ${helm_archive}"
     exit 1
 fi
 
-actual_checksum="$(sha256sum "${helm_source}" | awk '{print $1}')"
+actual_checksum="$(sha256sum "${helm_archive}" | awk '{print $1}')"
 if [ "${actual_checksum}" != "${KF_HELM_SHA256}" ]; then
     log_error "Helm 离线介质校验和不匹配"
     exit 1
 fi
+
+# 只读取归档中的单个普通二进制，不将归档目录写入系统路径。
+helm_member="linux-${ARCH}/helm"
+helm_entry="$(tar -tvzf "${helm_archive}" -- "${helm_member}")" || {
+    log_error "Helm 归档缺少 ${helm_member} 或无法读取"; exit 1;
+}
+[ "$(printf '%s\n' "${helm_entry}" | wc -l)" -eq 1 ] && [[ "${helm_entry}" == -* ]] || {
+    log_error "Helm 归档必须包含唯一的普通二进制文件"; exit 1;
+}
+helm_source="$(mktemp)"
+trap 'rm -f -- "${helm_source}"' EXIT
+tar -xOzf "${helm_archive}" -- "${helm_member}" > "${helm_source}"
+[ -s "${helm_source}" ] || { log_error "Helm 归档中的二进制为空"; exit 1; }
+chmod 0700 "${helm_source}"
+helm_version="$(timeout --foreground "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" "${helm_source}" version --short)" || {
+    log_error "Helm 介质版本查询失败或架构不匹配"; exit 1;
+}
+case "${helm_version}" in
+    v4.0.0|v4.0.0+*) ;;
+    *) log_error "Helm 介质版本不是 v4.0.0: ${helm_version}"; exit 1 ;;
+esac
+binary_checksum="$(sha256sum "${helm_source}" | awk '{print $1}')"
 
 existing_helm="$(command -v helm || true)"
 if [ -n "${existing_helm}" ] && [ "${existing_helm}" != "/usr/local/bin/helm" ]; then
@@ -59,12 +86,12 @@ if [ -e /usr/local/bin/helm ] || [ -L /usr/local/bin/helm ]; then
 fi
 [ ! -L "${marker_dir}" ] || { log_error "Helm 受管目录不能为符号链接"; exit 1; }
 mkdir -p "${marker_dir}"
-if [ ! -x /usr/local/bin/helm ] || [ "${installed_checksum}" != "${KF_HELM_SHA256}" ]; then
+if [ ! -x /usr/local/bin/helm ] || [ "${installed_checksum}" != "${binary_checksum}" ]; then
     install -m 0755 "${helm_source}" /usr/local/bin/helm
 fi
-printf '%s\n' "${KF_HELM_SHA256}" > "${marker_file}"
+printf '%s\n' "${binary_checksum}" > "${marker_file}"
 # 同步已存在的旧证据，避免后续双读把已升级的校验和判为冲突。
-[ ! -f "${legacy_marker_file}" ] || printf '%s\n' "${KF_HELM_SHA256}" > "${legacy_marker_file}"
+[ ! -f "${legacy_marker_file}" ] || printf '%s\n' "${binary_checksum}" > "${legacy_marker_file}"
 
 helm version --short >/dev/null
 log_success "Helm 离线安装并验证完成"

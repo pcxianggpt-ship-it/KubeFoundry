@@ -41,13 +41,9 @@ public class ComponentMediaService {
     }
 
     public InstallStep.Resource helmResource(InstallationSnapshotPayload snapshot) {
-        String file = switch (primaryArchitecture(snapshot)) {
-            case "amd64" -> "helm-amd";
-            case "arm64" -> "helm-arm";
-            default -> throw new IllegalArgumentException("Unsupported primary control-plane architecture");
-        };
-        return InstallStep.Resource.local(projectRoot.resolve("tools").resolve(file), "file",
-                JOB_RESOURCE_ROOT + "/shared/helm");
+        String file = "helm-v4.0.0-linux-" + primaryArchitecture(snapshot) + ".tar.gz";
+        return InstallStep.Resource.local(projectRoot.resolve("kube-media/02.container_runtime").resolve(file), "file",
+                JOB_RESOURCE_ROOT + "/shared/" + file);
     }
 
     public InstallStep.Resource componentResource(

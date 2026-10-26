@@ -12,10 +12,10 @@ base_steps=(
     10-setup-yum-source 11b-setup-hostname 12-setup-k8s-repo 13-install-k8s-deps
     14-replace-kubeadm 15-environment-config 16-install-containerd 17-install-registry
     18-init-k8s-cluster 19-modify-cert-expiry 20-add-control-nodes 21-add-worker-nodes
-    22-install-cni-flannel 23-configure-coredns-affinity
+    22-install-cni-flannel 23-configure-coredns-affinity 29-install-helm
 )
 component_steps=(
-    29-install-helm 30-create-namespace 32-configure-nfs-exports 32-install-nfs
+    30-create-namespace 32-configure-nfs-exports 32-install-nfs
     32-mount-nfs-workers 31-install-kubemate-ui 36-install-traefik
     46-prepare-storage-workers 47-install-openebs 49-install-minio 35-install-loki
     48-install-alloy 37-prepare-prometheus-workers 38-install-prometheus

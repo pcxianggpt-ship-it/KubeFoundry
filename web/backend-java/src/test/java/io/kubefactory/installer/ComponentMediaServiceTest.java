@@ -21,9 +21,9 @@ class ComponentMediaServiceTest {
 
     @Test
     void selectsOnlyThePrimaryControlPlaneArchitectureAndCapturesChecksums() throws Exception {
-        Files.createDirectories(temporaryDirectory.resolve("tools"));
-        Files.writeString(temporaryDirectory.resolve("tools/helm-amd"), "amd64", StandardCharsets.UTF_8);
-        Files.writeString(temporaryDirectory.resolve("tools/helm-arm"), "arm64", StandardCharsets.UTF_8);
+        Files.createDirectories(temporaryDirectory.resolve("kube-media/02.container_runtime"));
+        Files.writeString(temporaryDirectory.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"), "amd64", StandardCharsets.UTF_8);
+        Files.writeString(temporaryDirectory.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-arm64.tar.gz"), "arm64", StandardCharsets.UTF_8);
         ComponentMediaService media = new ComponentMediaService(temporaryDirectory);
 
         InstallStep.Resource resource = media.helmResource(snapshot("arm64"));
@@ -33,10 +33,24 @@ class ComponentMediaServiceTest {
         InstallPlan verified = media.verifyAndChecksum(new InstallPlan(List.of(step)));
         InstallStep.Resource checked = verified.require("29-install-helm").resources().get(0);
 
-        assertThat(checked.localPath().toString().replace('\\', '/')).endsWith("tools/helm-arm");
-        assertThat(checked.remotePath()).isEqualTo("/tmp/kubefactory/jobs/{job_id}/resources/shared/helm");
+        assertThat(checked.localPath().toString().replace('\\', '/')).endsWith("kube-media/02.container_runtime/helm-v4.0.0-linux-arm64.tar.gz");
+        assertThat(checked.remotePath()).isEqualTo("/tmp/kubefactory/jobs/{job_id}/resources/shared/helm-v4.0.0-linux-arm64.tar.gz");
         assertThat(checked.checksum()).hasSize(64);
-        assertThat(media.checksums(verified)).containsKey("tools/helm-arm");
+        assertThat(media.checksums(verified)).containsKey("kube-media/02.container_runtime/helm-v4.0.0-linux-arm64.tar.gz");
+    }
+
+    @Test
+    void resolvesAmd64ArchiveFromRuntimeMediaWithoutFallingBackToRootTools() throws Exception {
+        Files.createDirectories(temporaryDirectory.resolve("tools"));
+        Files.writeString(temporaryDirectory.resolve("tools/helm-amd"), "legacy binary");
+        ComponentMediaService media = new ComponentMediaService(temporaryDirectory);
+        InstallStep.Resource resource = media.helmResource(snapshot("amd64"));
+        assertThat(resource.localPath()).isEqualTo(temporaryDirectory.resolve(
+                "kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"));
+        InstallStep step = InstallStep.componentScript("29-install-helm", "Helm", "primary_control_plane",
+                temporaryDirectory.resolve("install.sh"), null, "serial", 1, true, "").withResources(List.of(resource));
+        assertThatThrownBy(() -> media.verifyAndChecksum(new InstallPlan(List.of(step))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing");
     }
 
     @Test

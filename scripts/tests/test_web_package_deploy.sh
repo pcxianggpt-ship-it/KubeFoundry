@@ -45,13 +45,8 @@ for arch in x86_64 aarch64; do
         "${prefix}/runtime/.architecture" \
         "${prefix}/app/kubefactory.jar" \
         "${prefix}/web/index.html" \
-        "${prefix}/tools/helm-amd" \
-        "${prefix}/tools/helm-arm" \
-        "${prefix}/tools/etcdutl-amd64" \
-        "${prefix}/tools/etcdutl-arm64" \
-        "${prefix}/tools/etcd-LICENSE" \
-        "${prefix}/tools/yq_linux_amd64" \
-        "${prefix}/tools/yq_linux_arm64" \
+        "${prefix}/scripts/steps/phase2_k8s_base/29-install-helm.sh" \
+        "${prefix}/scripts/verify/phase2_k8s_base/verify-29-install-helm.sh" \
         "${prefix}/scripts/run-step.sh" \
         "${prefix}/scripts/lib/logger.sh" \
         "${prefix}/scripts/steps/" \
@@ -62,9 +57,6 @@ for arch in x86_64 aarch64; do
         "${prefix}/scripts/acceptance/redis-sentinel-failover.sh" \
         "${prefix}/scripts/verify/reset/verify-reset-kubernetes-node.sh" \
         "${prefix}/scripts/steps/reset/reset-kubemate-components.sh" \
-        "${prefix}/templates/minio/kustomization.yaml" \
-        "${prefix}/templates/minio/tenant.yaml" \
-        "${prefix}/templates/minio/tenant.env.example" \
         "${prefix}/deploy.sh" \
         "${prefix}/VERSION" \
         "${prefix}/ARCHITECTURE" \
@@ -72,6 +64,9 @@ for arch in x86_64 aarch64; do
         grep -Fq "${expected}" <<< "${package_list}" || fail "${arch} 包缺少 ${expected}"
     done
     grep -Fq "${prefix}/kube-media" <<< "${package_list}" && fail "${arch} 包不应包含离线介质目录"
+    if grep -Eq "^${prefix}/(tools|templates)/" <<< "${package_list}"; then
+        fail "${arch} 包不应包含 tools 或 templates 目录"
+    fi
     for removed_cli_file in \
         "${prefix}/scripts/main.sh" \
         "${prefix}/scripts/steps/phase2_k8s_base/11-setup-ssh-login.sh" \
@@ -106,6 +101,9 @@ mkdir -p "${TEST_ROOT}/deployment/data"
 printf 'keep\n' > "${TEST_ROOT}/deployment/data/keep.txt"
 mkdir -p "${TEST_ROOT}/deployment/kube-media"
 printf 'keep\n' > "${TEST_ROOT}/deployment/kube-media/keep.txt"
+mkdir -p "${TEST_ROOT}/deployment/tools" "${TEST_ROOT}/deployment/templates"
+printf 'existing tools\n' > "${TEST_ROOT}/deployment/tools/keep.txt"
+printf 'existing templates\n' > "${TEST_ROOT}/deployment/templates/keep.txt"
 (
     cd "${TEST_ROOT}/deployment"
     PATH="${SYSTEMCTL_STUB_DIR}:${PATH}" KF_DEPLOY_TEST_MODE=1 \
@@ -117,19 +115,27 @@ printf 'keep\n' > "${TEST_ROOT}/deployment/kube-media/keep.txt"
 [ -x "${TEST_ROOT}/deployment/app/runtime/bin/java" ] || fail "运行时 Java 不可执行"
 [ -f "${TEST_ROOT}/deployment/app/app/kubefactory.jar" ] || fail "未安装 Java JAR"
 [ -f "${TEST_ROOT}/deployment/app/web/index.html" ] || fail "未安装前端"
-[ -x "${TEST_ROOT}/deployment/tools/helm-amd" ] || fail "未安装 amd64 Helm 介质"
-[ -x "${TEST_ROOT}/deployment/tools/helm-arm" ] || fail "未安装 arm64 Helm 介质"
-[ -x "${TEST_ROOT}/deployment/tools/etcdutl-amd64" ] || fail "未安装 amd64 etcdutl"
-[ -x "${TEST_ROOT}/deployment/tools/etcdutl-arm64" ] || fail "未安装 arm64 etcdutl"
+[ "$(cat "${TEST_ROOT}/deployment/tools/keep.txt")" = 'existing tools' ] || fail "部署覆盖了已有 tools"
+[ "$(cat "${TEST_ROOT}/deployment/templates/keep.txt")" = 'existing templates' ] || fail "部署覆盖了已有 templates"
 [ -f "${TEST_ROOT}/deployment/kube-media/keep.txt" ] || fail "部署覆盖了独立维护的离线介质目录"
 [ -d "${TEST_ROOT}/deployment/scripts/steps" ] || fail "未安装步骤脚本"
 [ -f "${TEST_ROOT}/deployment/scripts/steps/phase2_k8s_base/18-recover-k8s-keys.sh" ] ||
     fail "未安装 Kubernetes Join 凭据恢复脚本"
 [ ! -e "${TEST_ROOT}/deployment/scripts/lib/verify.sh" ] || fail "部署目录不应包含已删除的验证公共库"
 [ -f "${TEST_ROOT}/deployment/scripts/lib/managed_config.sh" ] || fail "未安装受管配置公共函数库"
-[ -f "${TEST_ROOT}/deployment/templates/minio/tenant.yaml" ] || fail "未安装 MinIO 配置模板"
+[ -f "${TEST_ROOT}/deployment/scripts/steps/phase2_k8s_base/29-install-helm.sh" ] || fail "未安装 phase2 Helm 脚本"
 [ -f "${TEST_ROOT}/deployment/scripts/verify/reset/verify-reset-kubernetes-node.sh" ] ||
     fail "未安装重置验证脚本"
+
+# 新部署目录无需事先存在 tools 或 templates。
+mkdir -p "${TEST_ROOT}/fresh-deployment"
+(
+    cd "${TEST_ROOT}/fresh-deployment"
+    PATH="${SYSTEMCTL_STUB_DIR}:${PATH}" KF_DEPLOY_TEST_MODE=1 \
+        bash "${PROJECT_ROOT}/deploy.sh" "${PACKAGE}"
+)
+[ ! -e "${TEST_ROOT}/fresh-deployment/tools" ] || fail "新部署不应创建 tools 目录"
+[ ! -e "${TEST_ROOT}/fresh-deployment/templates" ] || fail "新部署不应创建 templates 目录"
 
 SERVICE_FILE="${TEST_ROOT}/deployment/logs/kubefactory-web.service.test"
 [ -f "${SERVICE_FILE}" ] || fail "测试 service 文件未生成"
@@ -202,7 +208,7 @@ grep -Fq '发布包缺少: scripts/verify/reset/verify-reset-kubernetes-node.sh'
 mkdir -p "${TEST_ROOT}/missing-helm"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/missing-helm"
 release="${TEST_ROOT}/missing-helm/kubefactory-web-v0.3.3-x86_64"
-rm -f "${release}/tools/helm-arm"
+rm -f "${release}/scripts/steps/phase2_k8s_base/29-install-helm.sh"
 (cd "${release}" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar -czf "${TEST_ROOT}/missing-helm.tar.gz" -C "${TEST_ROOT}/missing-helm" \
     kubefactory-web-v0.3.3-x86_64
@@ -210,10 +216,10 @@ if (
     cd "${TEST_ROOT}/deployment"
     KF_DEPLOY_TEST_MODE=1 bash "${PROJECT_ROOT}/deploy.sh" "${TEST_ROOT}/missing-helm.tar.gz"
 ) >"${TEST_ROOT}/missing-helm.log" 2>&1; then
-    fail "部署脚本未拒绝缺少 Helm 介质的发布包"
+    fail "部署脚本未拒绝缺少 Helm 安装脚本的发布包"
 fi
-grep -Fq '发布包缺少: tools/helm-arm' "${TEST_ROOT}/missing-helm.log" ||
-    fail "缺少 Helm 介质的错误不清晰"
+grep -Fq '发布包缺少: scripts/steps/phase2_k8s_base/29-install-helm.sh' "${TEST_ROOT}/missing-helm.log" ||
+    fail "缺少 Helm 安装脚本的错误不清晰"
 
 mkdir -p "${TEST_ROOT}/unsafe-link"
 tar -xzf "${PACKAGE}" -C "${TEST_ROOT}/unsafe-link"

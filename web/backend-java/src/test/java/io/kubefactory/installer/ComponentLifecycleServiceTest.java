@@ -60,8 +60,8 @@ class ComponentLifecycleServiceTest {
     @BeforeEach
     void media() throws Exception {
         Path root = Path.of("target/component-lifecycle-media");
-        Files.createDirectories(root.resolve("tools"));
-        Files.writeString(root.resolve("tools/helm-amd"), "helm");
+        Files.createDirectories(root.resolve("kube-media/02.container_runtime"));
+        Files.writeString(root.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"), "helm");
         Path traefik = root.resolve("kube-media/03.setup_file/v1.30.14/traefik/3.3");
         Files.createDirectories(traefik);
         Files.writeString(traefik.resolve("traefik.yaml"), "apiVersion: v1\n");
@@ -84,7 +84,7 @@ class ComponentLifecycleServiceTest {
         InstallationSnapshotPayload payload = mapper.readValue(
                 snapshotRepository.findByJobId(jobId).orElseThrow().getSnapshotJson(), InstallationSnapshotPayload.class);
         assertThat(payload.componentConfigurationVersion()).isEqualTo(cluster.getComponentConfigVersion());
-        assertThat(payload.mediaChecksums()).containsKey("tools/helm-amd");
+        assertThat(payload.mediaChecksums()).containsKey("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz");
         assertThat(payload.runtimeSettings()).containsKey(node(cluster).getId());
         ArgumentCaptor<JobService.JobDefinition> submitted = ArgumentCaptor.forClass(JobService.JobDefinition.class);
         verify(jobService).submit(submitted.capture());

@@ -102,9 +102,13 @@ public class ComponentPlanFactory {
                 ? List.of(media.helmResource(snapshot))
                 : requiresComponentMedia(key)
                         ? List.of(media.componentResource(snapshot, groupKey, key)) : List.of();
-        return new InstallStep(key, name, "kubemate_component", scope, scripts.resolve(key + ".sh"), null,
+        Path installDirectory = "29-install-helm".equals(key)
+                ? media.projectRoot().resolve("scripts/steps/phase2_k8s_base") : scripts;
+        Path verificationDirectory = "29-install-helm".equals(key)
+                ? media.projectRoot().resolve("scripts/verify/phase2_k8s_base") : verifyScripts;
+        return new InstallStep(key, name, "kubemate_component", scope, installDirectory.resolve(key + ".sh"), null,
                 mode, maxWorkers, failFast, resources, List.of(), List.of(), "", groupKey)
-                .withVerification(verifyScripts.resolve("verify-" + key + ".sh"))
+                .withVerification(verificationDirectory.resolve("verify-" + key + ".sh"))
                 .withStage(stage, orderInStage);
     }
 

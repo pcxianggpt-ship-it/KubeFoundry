@@ -31,8 +31,8 @@ class ComponentDeploymentIntegrationTest {
 
     @BeforeEach void media() throws Exception {
         Path root = Path.of("target/component-deployment-media");
-        Files.createDirectories(root.resolve("tools"));
-        Files.writeString(root.resolve("tools/helm-amd"), "helm");
+        Files.createDirectories(root.resolve("kube-media/02.container_runtime"));
+        Files.writeString(root.resolve("kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"), "helm");
         Path traefik = root.resolve("kube-media/03.setup_file/v1.30.14/traefik/3.3");
         Files.createDirectories(traefik);
         Files.writeString(traefik.resolve("traefik.yaml"), "apiVersion: v1\n");
@@ -73,7 +73,7 @@ class ComponentDeploymentIntegrationTest {
     }
     @Test void missingMediaRollsBackTargetConfigurationAndCreatesNoJob() throws Exception {
         Cluster cluster = cluster();
-        Files.delete(Path.of("target/component-deployment-media/tools/helm-amd"));
+        Files.delete(Path.of("target/component-deployment-media/kube-media/02.container_runtime/helm-v4.0.0-linux-amd64.tar.gz"));
         assertThatThrownBy(() -> service.start(cluster.getId(), request(cluster))).isInstanceOf(IllegalArgumentException.class);
         assertThat(components.findByClusterIdAndComponentKey(cluster.getId(), "traefik").orElseThrow().isEnabled()).isFalse();
         assertThat(components.findByClusterIdAndComponentKey(cluster.getId(), "kubemate").orElseThrow().isEnabled()).isTrue();

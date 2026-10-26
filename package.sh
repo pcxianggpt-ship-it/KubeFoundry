@@ -82,8 +82,8 @@ check_environment() {
         scripts/lib/logger.sh scripts/lib/phase3.sh scripts/lib/managed_config.sh \
         scripts/verify/reset/verify-reset-kubernetes-node.sh scripts/steps/reset/reset-kubemate-components.sh \
         scripts/acceptance/v032-cluster-readiness.sh scripts/acceptance/redis-sentinel-failover.sh \
-        scripts/build/build-jre.sh tools/helm-amd tools/helm-arm tools/yq_linux_amd64 tools/yq_linux_arm64 \
-        tools/etcdutl-amd64 tools/etcdutl-arm64 tools/etcd-LICENSE; do
+        scripts/build/build-jre.sh scripts/steps/phase2_k8s_base/29-install-helm.sh \
+        scripts/verify/phase2_k8s_base/verify-29-install-helm.sh; do
         [ -e "${PROJECT_ROOT}/${path}" ] || { log_error "项目文件缺失: ${path}"; return 1; }
     done
 }
@@ -127,7 +127,8 @@ build_application() {
     mkdir -p "${backend_build_dir}" "${backend_project_dir}/scripts/lib"
     (
         cd "${PROJECT_ROOT}/web/backend-java"
-        tar --exclude='./target' -cf - .
+        # 运行数据和日志不是构建输入，不能带入临时测试目录。
+        tar --exclude='./target' --exclude='./data' --exclude='./logs' -cf - .
     ) | (
         cd "${backend_build_dir}"
         # Windows 挂载盘通常呈现 0777；临时构建目录按当前账号和 umask 创建。
@@ -155,27 +156,6 @@ build_application() {
     cp -a "${frontend_build_dir}/dist/." "${release_dir}/web/"
 }
 
-copy_offline_tools() {
-    local release_dir="$1"
-    mkdir -p "${release_dir}/tools"
-    if [ "${TEST_MODE}" = "1" ]; then
-        printf '%s\n' 'test helm amd64' > "${release_dir}/tools/helm-amd"
-        printf '%s\n' 'test helm arm64' > "${release_dir}/tools/helm-arm"
-        printf '%s\n' 'test etcdutl amd64' > "${release_dir}/tools/etcdutl-amd64"
-        printf '%s\n' 'test etcdutl arm64' > "${release_dir}/tools/etcdutl-arm64"
-        printf '%s\n' 'test yq amd64' > "${release_dir}/tools/yq_linux_amd64"
-        printf '%s\n' 'test yq arm64' > "${release_dir}/tools/yq_linux_arm64"
-    else
-        cp "${PROJECT_ROOT}/tools/helm-amd" "${PROJECT_ROOT}/tools/helm-arm" "${release_dir}/tools/"
-        cp "${PROJECT_ROOT}/tools/etcdutl-amd64" "${PROJECT_ROOT}/tools/etcdutl-arm64" "${release_dir}/tools/"
-        cp "${PROJECT_ROOT}/tools/yq_linux_amd64" "${PROJECT_ROOT}/tools/yq_linux_arm64" "${release_dir}/tools/"
-    fi
-    chmod 0755 "${release_dir}/tools/helm-amd" "${release_dir}/tools/helm-arm"
-    chmod 0755 "${release_dir}/tools/etcdutl-amd64" "${release_dir}/tools/etcdutl-arm64"
-    chmod 0755 "${release_dir}/tools/yq_linux_amd64" "${release_dir}/tools/yq_linux_arm64"
-    cp "${PROJECT_ROOT}/tools/etcd-LICENSE" "${release_dir}/tools/"
-}
-
 build_runtime() {
     local release_dir="$1"
     KF_TARGET_ARCH="${TARGET_ARCH}" KF_PACKAGE_TEST_MODE="${TEST_MODE}" \
@@ -196,14 +176,12 @@ create_archive() {
 
     build_application "${release_dir}"
     build_runtime "${release_dir}"
-    copy_offline_tools "${release_dir}"
     cp -a "${PROJECT_ROOT}/scripts/steps" "${release_dir}/scripts/steps"
     mkdir -p "${release_dir}/scripts/lib"
     cp "${PROJECT_ROOT}"/scripts/lib/*.sh "${release_dir}/scripts/lib/"
     cp "${PROJECT_ROOT}/scripts/run-step.sh" "${release_dir}/scripts/run-step.sh"
     cp -a "${PROJECT_ROOT}/scripts/verify" "${release_dir}/scripts/verify"
     cp -a "${PROJECT_ROOT}/scripts/acceptance" "${release_dir}/scripts/acceptance"
-    cp -a "${PROJECT_ROOT}/templates" "${release_dir}/templates"
     cp "${PROJECT_ROOT}/deploy.sh" "${release_dir}/deploy.sh"
     chmod 0755 "${release_dir}/deploy.sh" "${release_dir}/runtime/bin/java"
     printf '%s\n' "${version}" > "${release_dir}/VERSION"

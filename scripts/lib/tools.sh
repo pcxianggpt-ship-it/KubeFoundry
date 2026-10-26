@@ -2,7 +2,7 @@
 
 #===============================================================================
 # 脚本名称：tools.sh
-# 功能：检查并安装必要工具（yq、helm）
+# 功能：检查本地必要工具及 yq；Helm 由 phase2 安装步骤处理
 # 作者：KubeFactory Team
 # 版本：1.0.0
 #===============================================================================
@@ -79,21 +79,5 @@ if ! validate_command "yq"; then
     fi
 fi
 log_debug "✓ yq 已安装"
-
-# 3. 检查并安装 helm
-log_info "检查 helm 工具..."
-if ! validate_command "helm"; then
-    log_warn "helm 未安装，尝试从 tools 目录安装..."
-    case "$ARCH" in
-        amd64) install_tool_from_dir "helm" "/usr/local/bin/helm" "helm-amd" ;;
-        arm64) log_error "tools 目录中未提供 arm64 版本的 helm，请手动安装"; exit 1 ;;
-        *)     log_error "不支持的架构: ${ARCH}，请手动安装 helm"; exit 1 ;;
-    esac
-    if ! validate_command "helm"; then
-        log_error "helm 安装后仍不可用，请检查"
-        exit 1
-    fi
-fi
-log_debug "✓ helm 已安装"
 
 log_success "本地工具检查通过"

@@ -6,7 +6,7 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PACKAGE_SCRIPT="${KF_PACKAGE_SCRIPT_UNDER_TEST:-${PROJECT_ROOT}/package.sh}"
 
 grep -Fq 'BACKEND_BUILD_ROOT="$(mktemp -d)"' "${PACKAGE_SCRIPT}"
-grep -Fq "tar --exclude='./target' -cf - ." "${PACKAGE_SCRIPT}"
+grep -Fq "tar --exclude='./target'" "${PACKAGE_SCRIPT}"
 grep -Fq 'cp -a "${PROJECT_ROOT}/scripts/steps" "${backend_project_dir}/scripts/steps"' "${PACKAGE_SCRIPT}"
 grep -Fq 'cp -a "${PROJECT_ROOT}/scripts/verify" "${backend_project_dir}/scripts/verify"' "${PACKAGE_SCRIPT}"
 grep -Fq 'cd "${backend_build_dir}" && mvn -q "${maven_args[@]}"' "${PACKAGE_SCRIPT}"
@@ -29,11 +29,14 @@ USE_PREBUILT=0
 BUILD_OFFLINE=0
 unset KF_JAVA_HOME
 mkdir -p "${PROJECT_ROOT}/web/backend-java/src" "${PROJECT_ROOT}/web/backend-java/target" \
+    "${PROJECT_ROOT}/web/backend-java/data" "${PROJECT_ROOT}/web/backend-java/logs" \
     "${PROJECT_ROOT}/web/frontend/node_modules" "${PROJECT_ROOT}/web/frontend/dist" \
     "${PROJECT_ROOT}/scripts/steps" "${PROJECT_ROOT}/scripts/verify" \
     "${PROJECT_ROOT}/scripts/lib" "${TEST_ROOT}/bin"
 printf 'backend source\n' > "${PROJECT_ROOT}/web/backend-java/src/source.txt"
 printf 'keep target\n' > "${PROJECT_ROOT}/web/backend-java/target/keep.txt"
+printf 'keep runtime data\n' > "${PROJECT_ROOT}/web/backend-java/data/keep.txt"
+printf 'keep runtime logs\n' > "${PROJECT_ROOT}/web/backend-java/logs/keep.txt"
 printf 'keep modules\n' > "${PROJECT_ROOT}/web/frontend/node_modules/keep.txt"
 printf 'keep dist\n' > "${PROJECT_ROOT}/web/frontend/dist/keep.txt"
 printf 'managed config\n' > "${PROJECT_ROOT}/scripts/lib/managed_config.sh"
@@ -45,6 +48,10 @@ set -euo pipefail
 [ "$*" = '-q clean test package' ]
 [ "$PWD" != "${MOCK_SOURCE_ROOT}/web/backend-java" ]
 [ ! -e target ]
+if [ -e data ] || [ -e logs ]; then
+    echo '构建副本中混入运行时 data 或 logs 目录' >&2
+    exit 1
+fi
 [ -f src/source.txt ]
 [ -d ../../scripts/steps ]
 [ -d ../../scripts/verify ]
@@ -89,6 +96,8 @@ build_application "${TEST_ROOT}/release"
 [ "$(cat "${TEST_ROOT}/release/web/index.html")" = 'built frontend' ]
 [ "$(stat -c '%a' "${PROJECT_ROOT}/web/backend-java")" = 777 ]
 [ "$(cat "${PROJECT_ROOT}/web/backend-java/target/keep.txt")" = 'keep target' ]
+[ "$(cat "${PROJECT_ROOT}/web/backend-java/data/keep.txt")" = 'keep runtime data' ]
+[ "$(cat "${PROJECT_ROOT}/web/backend-java/logs/keep.txt")" = 'keep runtime logs' ]
 [ "$(cat "${PROJECT_ROOT}/web/frontend/node_modules/keep.txt")" = 'keep modules' ]
 [ "$(cat "${PROJECT_ROOT}/web/frontend/dist/keep.txt")" = 'keep dist' ]
 
