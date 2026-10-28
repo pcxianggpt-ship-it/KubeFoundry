@@ -30,8 +30,6 @@ spec:
         limits:
           cpu: "2"
           memory: 4Gi
-      nodeSelector:
-        kubefactory.io/minio: "true"
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

@@ -69,8 +69,21 @@ quantity_matches "${tenant_cpu_request}" "${KF_MINIO_CPU_REQUEST:-250m}" cpu || 
 quantity_matches "${tenant_cpu_limit}" "${KF_MINIO_CPU_LIMIT:-2}" cpu || missing "MinIO Tenant CPU limit 与安装快照不一致"
 quantity_matches "${tenant_memory_request}" "${KF_MINIO_MEMORY_REQUEST:-512Mi}" bytes || missing "MinIO Tenant 内存 request 与安装快照不一致"
 quantity_matches "${tenant_memory_limit}" "${KF_MINIO_MEMORY_LIMIT:-4Gi}" bytes || missing "MinIO Tenant 内存 limit 与安装快照不一致"
+tenant_selector=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get tenant kubemate-minio -n kubemate-system -o jsonpath='{.spec.pools[0].nodeSelector}' 2>/dev/null); status=$?; check_status "${status}"; [ "${status}" -eq 0 ] || error "MinIO Tenant 调度配置查询失败"
+{ [ -z "${tenant_selector}" ] || [ "${tenant_selector}" = '{}' ]; } || missing "MinIO Tenant 仍设置节点选择器，需要更新调度配置"
 pods=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio --no-headers 2>/dev/null); status=$?; check_status "${status}"; [ "${status}" -eq 0 ] || error "MinIO Pod 查询失败"
 [ "$(printf '%s\n' "${pods}" | awk '$2 ~ /^[0-9]+\/[0-9]+$/ && $2 != "0/0" && $3 == "Running" { count++ } END { print count+0 }')" -eq 4 ] || missing "MinIO Tenant Pod 未全部就绪"
+pod_scheduling=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio -o jsonpath='{range .items[*]}{.spec.nodeName}{"|"}{.spec.nodeSelector}{"\n"}{end}' 2>/dev/null); status=$?; check_status "${status}"; [ "${status}" -eq 0 ] || error "MinIO Pod 调度配置查询失败"
+[ "$(printf '%s\n' "${pod_scheduling}" | awk -F'|' '
+    NF {
+        count++
+        if ($1 == "" || ($2 != "" && $2 != "{}")) bad = 1
+        nodes[$1] = 1
+    }
+    END {
+        for (node in nodes) distinct++
+        if (count == 4 && distinct == 4 && !bad) print "match"
+    }')" = match ] || missing "MinIO Pod 需取消节点选择器并分布在 4 个不同节点"
 pod_resources=$(kube "${KF_VERIFY_COMMAND_TIMEOUT:-30s}" get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio -o jsonpath='{range .items[*].spec.containers[?(@.name=="minio")]}{.resources.requests.cpu}{"|"}{.resources.limits.cpu}{"|"}{.resources.requests.memory}{"|"}{.resources.limits.memory}{"\n"}{end}' 2>/dev/null); status=$?; check_status "${status}"; [ "${status}" -eq 0 ] || error "MinIO Pod 资源配置查询失败"
 all_lines_match "$(printf '%s\n' "${pod_resources}" | cut -d'|' -f1)" "${KF_MINIO_CPU_REQUEST:-250m}" cpu || missing "MinIO Pod CPU request 与安装快照不一致"
 all_lines_match "$(printf '%s\n' "${pod_resources}" | cut -d'|' -f2)" "${KF_MINIO_CPU_LIMIT:-2}" cpu || missing "MinIO Pod CPU limit 与安装快照不一致"

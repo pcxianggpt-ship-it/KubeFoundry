@@ -9,6 +9,7 @@ KubeFactory v0.3.1 使用 MinIO Operator v5.0.14 和 `minio.min.io/v2` Tenant CR
 - 1 个 Tenant：`kubemate-system/kubemate-minio`。
 - 1 个 Pool，4 个 Server，每个 Server 1 个 PVC。
 - 通过强制 Pod 反亲和分布到 4 个不同 Worker。
+- 自 v0.3.4 起不设置 MinIO 专用节点标签或 `nodeSelector`，由调度器自动选择 Worker；控制平面由现有 `NoSchedule` 污点排除。
 - PVC 使用 `openebs-hostpath`，测试容量每卷 `10Gi`。
 - 每个 MinIO Server 容器请求 `250m CPU/512Mi`，限制为 `2 CPU/4Gi`。
 - 固定镜像 `registry:5000/quay.io/minio/minio:RELEASE.2024-03-05T04-48-44Z`。
@@ -79,7 +80,7 @@ test -s /root/app/kube-media/03.setup_file/v1.30.14/minio/tenant.env
 
 要求：
 
-- 至少 4 个 Ready Worker。
+- 至少 4 个 Ready 且未禁止调度的 Worker，并满足资源、存储和污点约束。
 - `openebs-hostpath` 存在。
 - 每个 Worker 的实际可用空间大于测试计划写入量。
 - Operator 和 MinIO 镜像在私有仓库可读取。
@@ -129,7 +130,7 @@ MinIO 脚本执行以下固定步骤：
 
 1. 校验四个介质配置文件和私有仓库镜像。
 2. 应用 Operator v5.0.14 并等待 CRD 和 Deployment 就绪。
-3. 选择前 4 个 Ready Worker，设置 `kubefactory.io/minio=true` 标签。
+3. 检查至少有 4 个 Ready 且未禁止调度的 Worker；不设置专用节点标签，由调度器结合强制 Pod 反亲和自动选择不同节点。
 4. 执行 `kubectl apply -k <MinIO资源目录>`。
 5. 等待 Tenant `Initialized`、4 个 Pod Ready、4 个 PVC Bound 和内部 Service 可用。
 6. Loki 从 `kubemate-minio-env` Secret 读取同一份 S3 凭据。
@@ -140,7 +141,6 @@ MinIO 脚本执行以下固定步骤：
 cd /root/app/kube-media/03.setup_file/v1.30.14/minio
 kubectl apply -f minio-operator.yaml
 kubectl rollout status deployment/minio-operator -n kubemate-system --timeout=5m
-kubectl label node k8sw1 k8sw2 k8sw3 k8sw4 kubefactory.io/minio=true --overwrite
 kubectl apply -k .
 ```
 
@@ -158,7 +158,7 @@ kubectl get secret kubemate-minio-env -n kubemate-system \
 通过标准：
 
 - Tenant `currentState` 为 `Initialized`。
-- 4 个 MinIO Pod 全部 Ready，并分布在 4 个不同 Worker。
+- 4 个 MinIO Pod 全部 Ready，未设置 `nodeSelector`，并分布在 4 个不同 Worker。
 - 4 个 PVC 全部为 Bound，StorageClass 为 `openebs-hostpath`。
 - `kubemate-minio-hl:9000` 可从集群内解析和访问。
 - MinIO Pod 使用固定版本私有仓库镜像，并以非 root 用户运行。
@@ -181,6 +181,8 @@ kubectl logs -n kubemate-system -l app.kubernetes.io/name=loki \
 - Loki read/write/backend 和 Canary Ready。
 - Alloy 在 5 个 Kubernetes 节点运行。
 - 近期日志无持续 S3 认证、连接或 bucket 错误。
+
+已有集群取消旧选择器、清理新旧节点标签及本地卷限制，参见 [MinIO自动调度与旧标签清理说明](../v0.3.4/MinIO自动调度与旧标签清理说明.md)。
 
 ## 7. 幂等和故障恢复
 

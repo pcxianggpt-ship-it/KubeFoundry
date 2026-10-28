@@ -100,24 +100,22 @@ phase3_apply_managed "${operator_manifest}"
 phase3_wait_rollout deployment minio-operator kubemate-system
 kubectl wait --for=condition=Established crd/tenants.minio.min.io --timeout=120s
 
-mapfile -t minio_nodes < <(kubectl get nodes \
+minio_worker_count=$(kubectl get nodes \
     --selector='!node-role.kubernetes.io/control-plane,!node-role.kubernetes.io/master' \
-    --no-headers 2>/dev/null | awk '{ print $1 }')
-[ "${#minio_nodes[@]}" -ge 4 ] || {
-    log_error "MinIO 四节点 Tenant 至少需要 4 个 Worker，当前: ${#minio_nodes[@]}"
+    --field-selector=spec.unschedulable=false \
+    --no-headers | awk '$2 == "Ready" { count++ } END { print count + 0 }') || {
+    log_error "无法查询 MinIO Worker 节点，请检查 Kubernetes API 和节点查询权限"
+    exit 1
+}
+[ "${minio_worker_count}" -ge 4 ] || {
+    log_error "MinIO 四节点 Tenant 至少需要 4 个 Ready 且未禁止调度的 Worker，当前: ${minio_worker_count}"
     exit 1
 }
 kubectl get storageclass openebs-hostpath >/dev/null 2>&1 || {
     log_error "MinIO Tenant 所需 StorageClass 不存在: openebs-hostpath"
     exit 1
 }
-kubectl label nodes "${minio_nodes[@]:0:4}" kubefactory.io/minio=true --overwrite
-# 只有仍使用旧调度键的既有 Tenant 才补充旧节点标记，新安装不写旧品牌。
-legacy_minio_selector=$(kubectl get tenant kubemate-minio --namespace kubemate-system --ignore-not-found \
-    -o jsonpath='{.spec.pools[*].nodeSelector.kubefoundry\.io/minio}')
-if [ -n "${legacy_minio_selector}" ]; then
-    kubectl label nodes "${minio_nodes[@]:0:4}" kubefoundry.io/minio=true --overwrite
-fi
+log_info "MinIO 由 Kubernetes 自动选择 Worker，保留 Pod 跨节点反亲和，不设置专用节点标签"
 kubectl apply -k "${tenant_dir}"
 kubectl label --overwrite -k "${tenant_dir}" \
     app.kubernetes.io/managed-by=kubefactory \

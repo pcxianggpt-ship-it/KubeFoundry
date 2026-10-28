@@ -54,13 +54,39 @@ if [ "${1:-}" = apply ] && [ "${2:-}" = -k ]; then
     [ "${KF_STORAGE_MINIO_APPLY_EXIT:-0}" -eq 0 ] || exit "${KF_STORAGE_MINIO_APPLY_EXIT}"
 fi
 case "$*" in
-  *"get nodes"*) printf 'worker-a Ready worker 1m v1.30.14\nworker-b Ready worker 1m v1.30.14\nworker-c Ready worker 1m v1.30.14\nworker-d Ready worker 1m v1.30.14\n' ;;
+  *"get nodes"*)
+    case "${KF_STORAGE_MINIO_WORKER_MODE:-ready}" in
+      query_failed) printf 'node query failed\n' >&2; exit 1 ;;
+      few|cordoned)
+        printf 'worker-a Ready worker 1m v1.30.14\nworker-b Ready worker 1m v1.30.14\nworker-c Ready worker 1m v1.30.14\n'
+        if [ "${KF_STORAGE_MINIO_WORKER_MODE}" = cordoned ] \
+                && [[ "$*" != *'--field-selector=spec.unschedulable=false'* ]]; then
+            printf 'worker-d Ready,SchedulingDisabled worker 1m v1.30.14\n'
+        fi ;;
+      four)
+        printf 'worker-a Ready worker 1m v1.30.14\nworker-b Ready worker 1m v1.30.14\nworker-c Ready worker 1m v1.30.14\nworker-d Ready worker 1m v1.30.14\n' ;;
+      not_ready)
+        printf 'worker-a Ready worker 1m v1.30.14\nworker-b Ready worker 1m v1.30.14\nworker-c Ready worker 1m v1.30.14\nworker-d NotReady worker 1m v1.30.14\n' ;;
+      *) printf 'worker-a Ready worker 1m v1.30.14\nworker-b Ready worker 1m v1.30.14\nworker-c Ready worker 1m v1.30.14\nworker-d Ready worker 1m v1.30.14\nworker-e Ready worker 1m v1.30.14\n' ;;
+    esac ;;
   *"get --raw=/readyz"*) printf 'ok\n' ;;
   *"rollout status deployment/minio-operator"*) printf 'deployment successfully rolled out\n' ;;
   *"get tenant kubemate-minio"*"status.currentState"*) printf 'Initialized' ;;
-  *"get tenant kubemate-minio"*"kubefoundry"*) printf '%s' "${KF_STORAGE_MINIO_LEGACY_SELECTOR:-}" ;;
+  *"get tenant kubemate-minio"*"nodeSelector"*)
+    case "${KF_STORAGE_MINIO_SCHEDULING_MODE:-}" in
+      legacy_tenant) printf '{"kubefoundry.io/minio":"true"}' ;;
+      empty_selector) printf '{}' ;;
+    esac ;;
   *"get tenant kubemate-minio"*"spec.pools"*) printf '20Gi|500m|3|1Gi|6Gi' ;;
   *"get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"--no-headers"*) printf 'minio-0 1/1 Running\nminio-1 1/1 Running\nminio-2 1/1 Running\nminio-3 1/1 Running\n' ;;
+  *"get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"spec.nodeName"*)
+    case "${KF_STORAGE_MINIO_SCHEDULING_MODE:-}" in
+      legacy_pod) printf 'worker-a|{"kubefoundry.io/minio":"true"}\nworker-b|\nworker-c|\nworker-d|\n' ;;
+      colocated) printf 'worker-a|\nworker-a|\nworker-c|\nworker-d|\n' ;;
+      pending) printf 'worker-a|\nworker-b|\nworker-c|\n|\n' ;;
+      empty_selector) printf 'worker-a|{}\nworker-b|{}\nworker-c|{}\nworker-d|{}\n' ;;
+      *) printf 'worker-a|\nworker-b|\nworker-c|\nworker-d|\n' ;;
+    esac ;;
   *"get pods -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"jsonpath"*) printf '500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n500m|3|1Gi|6Gi\n' ;;
   *"get pvc -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"--no-headers"*) printf 'data-0 Bound pv-0 20Gi RWO openebs-hostpath\ndata-1 Bound pv-1 20Gi RWO openebs-hostpath\ndata-2 Bound pv-2 20Gi RWO openebs-hostpath\ndata-3 Bound pv-3 20Gi RWO openebs-hostpath\n' ;;
   *"get pvc -n kubemate-system -l v1.min.io/tenant=kubemate-minio"*"jsonpath"*) printf '20Gi\n20Gi\n20Gi\n20Gi\n' ;;
@@ -104,7 +130,7 @@ export KF_NODE_HOSTNAME=cp-a
 export KF_NODE_IP=10.0.0.1
 export KF_NODE_ROLE=control_plane
 export KF_K8S_HOME="${TMP}/k8s-work"
-unset KF_OPENEBS_RELEASE_EXISTS || true
+unset KF_OPENEBS_RELEASE_EXISTS KF_STORAGE_MINIO_WORKER_MODE KF_STORAGE_MINIO_SCHEDULING_MODE || true
 log_info() { :; }
 log_success() { :; }
 log_warn() { :; }
@@ -136,6 +162,15 @@ run_group() {
     bash "${ROOT}/scripts/steps/phase3_ecosystem/${script}" || return $?
     if [ "${group}" = minio ]; then
         cmp "${KF_COMPONENT_RESOURCE_DIR}/tenant.yaml" "${KF_STORAGE_MINIO_SOURCE}"
+        if grep -Eq '^[[:space:]]*(nodeSelector|nodeAffinity|tolerations):' "${KF_STORAGE_MINIO_SOURCE}"; then
+            printf 'MinIO Tenant 不应包含节点选择器、节点亲和性或污点容忍\n' >&2
+            exit 1
+        fi
+        grep -q 'servers: 4' "${KF_STORAGE_MINIO_SOURCE}"
+        grep -q 'podAntiAffinity:' "${KF_STORAGE_MINIO_SOURCE}"
+        grep -q 'requiredDuringSchedulingIgnoredDuringExecution:' "${KF_STORAGE_MINIO_SOURCE}"
+        grep -q 'v1.min.io/tenant: kubemate-minio' "${KF_STORAGE_MINIO_SOURCE}"
+        grep -q 'topologyKey: kubernetes.io/hostname' "${KF_STORAGE_MINIO_SOURCE}"
         ! grep -q '^patches:' "${KF_COMPONENT_RESOURCE_DIR}/kustomization.yaml"
         [ ! -d "$(cat "${KF_STORAGE_MINIO_RENDER_DIR}")" ]
     fi
@@ -177,6 +212,7 @@ unset KF_STORAGE_EXPECTED_BASE_PATH
 unset KF_MINIO_PVC_SIZE KF_MINIO_CPU_REQUEST KF_MINIO_CPU_LIMIT \
     KF_MINIO_MEMORY_REQUEST KF_MINIO_MEMORY_LIMIT || true
 run_group minio 49-install-minio.sh
+KF_STORAGE_MINIO_WORKER_MODE=four bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
 if [ -n "${KF_STORAGE_KUSTOMIZE_BIN:-}" ]; then
     grep -q 'storage: 10Gi' "${KF_STORAGE_MINIO_RENDERED}"
     grep -q 'cpu: 250m' "${KF_STORAGE_MINIO_RENDERED}"
@@ -197,10 +233,9 @@ cmp "${KF_COMPONENT_RESOURCE_DIR}/tenant.yaml" "${KF_STORAGE_MINIO_SOURCE}"
 # 保留凭据的重装不得再生成 Secret；冲突和查询失败须在首次 apply 前拒绝。
 KF_STORAGE_MINIO_SECRET_MODE=existing bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
 ! grep -q '^secretGenerator:' "${KF_STORAGE_MINIO_PATCH}.kustomization"
-KF_STORAGE_MINIO_SECRET_MODE=legacy KF_STORAGE_MINIO_LEGACY_SELECTOR=true \
+KF_STORAGE_MINIO_SECRET_MODE=legacy \
     bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh"
 ! grep -q '^secretGenerator:' "${KF_STORAGE_MINIO_PATCH}.kustomization"
-grep -Fq 'label nodes worker-a worker-b worker-c worker-d kubefoundry.io/minio=true --overwrite' "${KF_STORAGE_KUBECTL_LOG}"
 for secret_mode in conflict query_failed; do
     prior_apply_count=$(grep -c '^apply ' "${KF_STORAGE_KUBECTL_LOG}")
     if KF_STORAGE_MINIO_SECRET_MODE="$secret_mode" bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
@@ -211,6 +246,20 @@ for secret_mode in conflict query_failed; do
     [ "$(grep -c '^apply ' "${KF_STORAGE_KUBECTL_LOG}")" = "$prior_apply_count" ]
     ! grep -q 'test-password' "${TMP}/secret-error.log"
 done
+for worker_mode in few not_ready cordoned query_failed; do
+    prior_tenant_apply_count=$(grep -c '^apply -k ' "${KF_STORAGE_KUBECTL_LOG}")
+    if KF_STORAGE_MINIO_WORKER_MODE="${worker_mode}" bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
+            >"${TMP}/worker-error.log" 2>&1; then
+        printf 'MinIO Worker 检查未拒绝 %s 场景\n' "${worker_mode}" >&2
+        exit 1
+    fi
+    [ "$(grep -c '^apply -k ' "${KF_STORAGE_KUBECTL_LOG}")" = "${prior_tenant_apply_count}" ]
+    if [ "${worker_mode}" = query_failed ]; then
+        grep -q '无法查询 MinIO Worker 节点' "${TMP}/worker-error.log"
+    else
+        grep -q '至少需要 4 个 Ready 且未禁止调度的 Worker，当前: 3' "${TMP}/worker-error.log"
+    fi
+done
 if KF_STORAGE_MINIO_APPLY_EXIT=1 bash "${ROOT}/scripts/steps/phase3_ecosystem/49-install-minio.sh" \
         >/dev/null 2>&1; then
     printf 'MinIO apply 失败未正确返回\n' >&2
@@ -220,6 +269,16 @@ fi
 [ "$(grep -c '^upgrade --install openebs ' "${KF_STORAGE_HELM_LOG}")" -eq "${openebs_install_count}" ]
 touch "${TMP}/admin.conf"
 KF_KUBECONFIG="${TMP}/admin.conf" bash "${ROOT}/scripts/verify/phase3_ecosystem/verify-49-install-minio.sh"
+KF_KUBECONFIG="${TMP}/admin.conf" KF_STORAGE_MINIO_SCHEDULING_MODE=empty_selector \
+    bash "${ROOT}/scripts/verify/phase3_ecosystem/verify-49-install-minio.sh"
+for scheduling_mode in legacy_tenant legacy_pod colocated pending; do
+    verify_status=0
+    KF_KUBECONFIG="${TMP}/admin.conf" KF_STORAGE_MINIO_SCHEDULING_MODE="${scheduling_mode}" \
+        bash "${ROOT}/scripts/verify/phase3_ecosystem/verify-49-install-minio.sh" \
+        >"${TMP}/scheduling-error.log" 2>&1 || verify_status=$?
+    [ "${verify_status}" -eq 10 ]
+    grep -Eq '仍设置节点选择器|需取消节点选择器并分布在 4 个不同节点' "${TMP}/scheduling-error.log"
+done
 run_group loki 35-install-loki.sh
 run_group alloy 48-install-alloy.sh
 
@@ -253,7 +312,12 @@ grep -q -- 'apply --server-side --field-manager=kubefactory --force-conflicts -f
 grep -q -- 'apply -k .*/tenant' "${KF_STORAGE_KUBECTL_LOG}"
 grep -q -- 'label --overwrite -k .*/tenant app.kubernetes.io/managed-by=kubefactory kubefactory.io/component-group=storage_observability' \
     "${KF_STORAGE_KUBECTL_LOG}"
-grep -q -- 'label nodes worker-a worker-b worker-c worker-d kubefactory.io/minio=true --overwrite' "${KF_STORAGE_KUBECTL_LOG}"
+grep -Fq -- 'get nodes --selector=!node-role.kubernetes.io/control-plane,!node-role.kubernetes.io/master --field-selector=spec.unschedulable=false --no-headers' \
+    "${KF_STORAGE_KUBECTL_LOG}"
+if grep -Eq 'kubefactory\.io/minio|kubefoundry\.io/minio|^label nodes ' "${KF_STORAGE_KUBECTL_LOG}"; then
+    printf 'MinIO 安装不应查询旧选择器或修改节点专用标签\n' >&2
+    exit 1
+fi
 grep -q -- "wait --for=jsonpath={.status.currentState}=Initialized tenant/kubemate-minio --namespace kubemate-system --timeout 10m" "${KF_STORAGE_KUBECTL_LOG}"
 grep -A1 '/requests/storage$' "${KF_STORAGE_MINIO_PATCH}" | grep -q 'value: "20Gi"'
 grep -A1 '/requests/cpu$' "${KF_STORAGE_MINIO_PATCH}" | grep -q 'value: "500m"'
@@ -276,6 +340,7 @@ grep -q 'value: __KUBERNETES_WORK_DIR__/openebs-root' "${ROOT}/kube-media/03.set
 for file in minio-operator.yaml kustomization.yaml tenant.yaml; do
     [ -s "${ROOT}/kube-media/03.setup_file/v1.30.14/minio/${file}" ]
 done
+cmp "${ROOT}/templates/minio/tenant.yaml" "${ROOT}/kube-media/03.setup_file/v1.30.14/minio/tenant.yaml"
 grep -Fqx 'kube-media/**/minio/tenant.env' "${ROOT}/.gitignore"
 grep -q 'storage: 10Gi' "${ROOT}/kube-media/03.setup_file/v1.30.14/minio/tenant.yaml"
 grep -q 'cpu: 250m' "${ROOT}/kube-media/03.setup_file/v1.30.14/minio/tenant.yaml"
