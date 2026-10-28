@@ -130,6 +130,7 @@ for managed_file in \
     /etc/sysctl.d/99-kubefactory-k8s.conf \
     /etc/security/limits.d/99-kubefoundry.conf \
     /etc/security/limits.d/99-kubefactory.conf \
+    /etc/profile.d/kubefactory-path.sh \
     /etc/systemd/system/kubefoundry-disable-swap.service \
     /etc/systemd/system/kubefactory-disable-swap.service \
     /etc/systemd/system/kubefoundry-etcd-backup.service \

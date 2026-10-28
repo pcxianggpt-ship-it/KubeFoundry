@@ -3,6 +3,7 @@
 set -o nounset -o pipefail
 
 missing() { printf '[INFO] %s\n' "$1"; exit 10; }
+[[ ":${PATH:-}:" == *:/usr/local/bin:* ]] || missing "PATH 缺少 /usr/local/bin"
 for tool in swapon sysctl grep; do
     command -v "${tool}" >/dev/null 2>&1 || { printf '[ERROR] 验证工具不可用: %s\n' "${tool}" >&2; exit 20; }
 done

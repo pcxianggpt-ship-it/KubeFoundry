@@ -174,3 +174,128 @@ journalctl -u buildkit.socket -u buildkit.service -b -n 100 --no-pager -o cat
 - 新增 `scripts/tests/test_reset_buildkit.sh`，并由原 `test_reset_component_cleanup.sh` 调用。用例覆盖无接管记录、service/socket 混合来源、重复清理、仅有原 service，以及停止失败、状态查询失败、仍在激活、自启清理失败。另检查入口调用位于所有权预检之后、containerd 停止和目录删除/配置恢复之前。
 
 验证结果：本轮文件均为 UTF-8/LF，`git diff --check` 通过。实际执行 `bash scripts/tests/test_reset_buildkit.sh` 时，Git Bash 因创建运行所需内核对象被拒绝而未启动，因此 Bash 语法和回归均未运行；不能据此宣称测试通过。未执行现场重置、打包或部署，未追加 Sol 专项复核。
+
+## 10. 配置格式预检查失败与模板兼容修复
+
+2026-10-27，用户反馈 k8sc1 提示“containerd 配置格式检查失败，请检查模板和仓库配置”，且 `/etc/containerd` 为空。内网节点无法方便回传模板输出，本轮未连接现场，也未取得实际模板或 containerd 的底层错误，不能直接认定现场根因。
+
+### 10.1 空目录与已确认的源码缺陷
+
+安装脚本先创建 `/etc/containerd`，在 `mktemp` 临时文件中生成配置，执行 `containerd --config <临时文件> config dump`，成功后才安装为 `/etc/containerd/config.toml`。旧逻辑丢弃全部校验输出，失败退出又通过 EXIT trap 删除临时文件。因此，空目录符合预检查失败的执行顺序，不能据此认定安装介质缺少模板，也不应跳过预检查手动启动服务。
+
+源码中 registry 表的匹配只接受 `[plugins."io.containerd.grpc.v1.cri".registry]`。合法的单引号写法 `[plugins.'io.containerd.grpc.v1.cri'.registry]`、表标题后的行尾注释或键周围的空白会被误判为缺少 registry 表。脚本随后追加同名表，生成无效 TOML。
+
+本地使用修复前脚本和独立测试模板复现，真正的 TOML 解析器报告：
+
+```text
+Cannot declare ('plugins', 'io.containerd.grpc.v1.cri', 'registry') twice
+```
+
+### 10.2 修正、诊断与现场处理
+
+- 安装渲染和安装前置验证统一兼容单引号、双引号、行尾注释、键周围空白及 CRLF；直接更新已有表的 `config_path`，仅在确实缺少该表时追加。保留其他插件配置及重复执行的幂等行为。
+- 校验失败时将待检配置和原始 stderr 保存到 `/etc/containerd/kubefactory-config-error.XXXXXX/`，分别命名为 `config.toml`、`error.log`。目录权限为 `0700`，文件权限为 `0600`；安装日志仅记录诊断目录，不输出可能包含仓库认证值的原始内容。成功时仍清理临时文件。
+- 将更新后的 `scripts/steps/phase2_k8s_base/16-install-containerd.sh` 和 `scripts/verify/phase2_k8s_base/verify-16-install-containerd.sh` 同步到实际管理端对应路径，再从失败步骤断点续跑。仅修改本地工作区不会改变内网运行中的发布目录。
+- 若仍失败，在 k8sc1 上以 root 查看本次日志标明的诊断目录内的 `error.log`，据其中的解析位置或运行错误继续定位；不要把包含认证值的完整配置粘贴到普通日志。诊断文件需要手动保管及在排查结束后清理。
+
+新增 `scripts/tests/test_containerd_config_format.sh`，运行需要 Python 3 和 `tomllib`（Python 3.11+）、`tomli` 或 pip 内置的 `tomli` 之一，生产安装仍仅使用 Bash 和原有工具。测试执行真实生产渲染与验证段，使用 TOML 解析器检查语义，覆盖八类模板、保留无关配置、重复执行，以及模拟校验失败后的中断、诊断内容与文件权限。
+
+本轮在 WSL Oracle Linux 完成 Bash 语法检查；新增配置格式、既有外部仓库、仓库认证、containerd 数据目录、BuildKit 仓库配置及其服务激活、验证契约回归均通过。对照修复前脚本运行新增测试，确认在单引号模板上因重复表声明而失败。未使用真实 containerd 二进制完成配置检查，未执行内网节点重装、打包或部署；现场恢复结果待验证，未追加 Sol 专项复核。
+
+## 11. 现场详细错误为 containerd 命令不存在（历史处理）
+
+同日用户回传新脚本保留的 `error.log`：
+
+```text
+./step.sh: line 108 containerd : command not found
+```
+
+该证据将本次现场失败定位到配置校验命令的查找阶段，尚未进入 TOML 解析；第 10 节的模板兼容缺陷是独立确认的源码问题，不能作为这次现场失败的已证实原因。
+
+脚本把官方 containerd 安装包解压到 `/usr/local`，目标二进制为 `/usr/local/bin/containerd`，随后却使用无路径的 `containerd` 调用。用户进一步提供版本输出 `containerd github.com/containerd/containerd v1.7.18`，说明其执行命令的环境中二进制可以运行。结合安装阶段的 `command not found`，优先判断为安装进程与交互终端的 PATH 不一致，安装进程缺少 `/usr/local/bin`；具体 PATH 仍需在相同 SSH/sudo 执行环境中核实。
+
+本轮修正：
+
+- 配置校验直接调用 `/usr/local/bin/containerd`；解压后立即检查该文件是否可执行，失败时明确提示安装包目录结构和文件权限，在写入 service 和配置之前中断。
+- 安装和验证脚本均在现有 PATH 前补入 `/usr/local/sbin`、`/usr/local/bin`，使验证阶段能找到同一流程安装的 runc、nerdctl、buildctl。只修改交互终端的 PATH 不能保证页面启动的新 SSH/sudo 进程继承它。
+- 将笼统的“配置格式检查失败”改为“配置校验命令执行失败”，仍保留私有诊断文件，以覆盖配置解析、二进制执行及依赖等实际错误。
+
+现场可用 root 权限执行 `/usr/local/bin/containerd --version`，输出很短：能返回版本说明二进制可运行，应同步更新管理端的安装和验证脚本后断点续跑；若提示文件不存在、权限不足或无法执行，则先核对介质解压结果及架构。不要通过手工复制待检配置来绕过执行失败。
+
+新增回归覆盖受限 PATH 下的绝对路径调用、安装/验证脚本的 PATH 补齐，以及二进制正常、缺失、不可执行时的检查行为。WSL 下新增配置格式回归、外部仓库、仓库认证、containerd 数据目录、BuildKit 配置/服务激活及验证契约测试均通过；未执行内网节点命令或部署，现场恢复待验证。本轮未改动 SSH 或认证机制，未追加 Sol 专项复核。
+
+收到版本输出后再次核查，工作区已包含上述修正，无需重复修改脚本；旧错误提示表明现场执行的仍是旧版校验逻辑，应更新实际管理端发布目录内的安装和验证脚本后重试。本次复跑时 WSL 返回 `Wsl/E_ACCESSDENIED`，Git Bash 创建 MSYS 内核对象返回 `0xC0000022`，均未能启动测试，不能将历史测试结果视为本次复跑通过。相关脚本 LF 检查和 `git diff --check` 通过。
+
+## 12. 确认 PATH 根因后改为部署前检查（历史方案）
+
+用户确认现场根因是 PATH，并要求回滚步骤内的临时修补，改为部署前统一检查。第 11 节中的步骤内 PATH 补齐、containerd 绝对路径调用及附带的二进制检查已撤回；与此独立的 TOML 模板兼容和私有诊断文件逻辑保留。
+
+### 12.1 组件安装目录核对
+
+| 组件或工具 | 安装位置 | 脚本依据 |
+| --- | --- | --- |
+| containerd、ctr、containerd-shim 系列 | `/usr/local/bin` | `16-install-containerd.sh` 将官方 containerd 归档解压至 `/usr/local`，使用归档内 `bin/` 布局 |
+| buildkitd、buildctl | `/usr/local/bin` | 同一脚本将官方 BuildKit 归档解压至 `/usr/local`，使用归档内 `bin/` 布局 |
+| nerdctl | `/usr/local/bin` | 同一脚本显式执行 `mv nerdctl /usr/local/bin/` |
+| runc | `/usr/local/sbin` | 同一脚本显式安装至 `/usr/local/sbin/runc` |
+| Helm | `/usr/local/bin` | `29-install-helm.sh` 显式安装至 `/usr/local/bin/helm` |
+| kubeadm | `/usr/bin` | `14-replace-kubeadm.sh` 显式替换 `/usr/bin/kubeadm` |
+| kubelet、kubectl、cri-tools 等 | RPM 包决定，通常为 `/usr/bin` | `13-install-k8s-deps.sh` 通过 yum 安装，不在脚本中迁移目录 |
+| CNI 插件 | `/opt/cni/bin` | `16-install-containerd.sh` 解压至该目录，由运行时加载，无需加入 PATH |
+| yq（管理端工具） | `/usr/local/bin` | `scripts/lib/tools.sh` 的工具安装目标 |
+
+上述为脚本安装目标核对；本次没有现场离线归档或 RPM 可供核对文件清单。组件并非全部安装于 `/usr/local/bin`，因此节点部署环境同时要求 `/usr/local/bin` 和 `/usr/local/sbin`。
+
+### 12.2 检查与处置
+
+- `PrecheckService` 通过现有 `runCommandCapture` 在各节点执行环境采集实际 PATH；预检查和安装均经过相同 root/sudo 会话以及 `bash -lc`，不使用浏览器、管理端进程或手工终端的 PATH 代替。
+- 新增 `runtime_path`（运行时 PATH）检查项，级别为 `error`。按冒号拆分后匹配完整目录，允许目录末尾 `/`，不会把 `/usr/local/bin-old` 或 `/usr/local/bin/tools` 当作 `/usr/local/bin`。PATH 为空或未返回也视为失败。
+- 缺少任一必需目录即使节点预检查失败；结果包含缺失目录、实际 PATH 和配置方法，现有安装确认入口要求最新预检查成功，因此不能通过该入口继续安装。不修改节点 PATH 或 sudoers，也不要求部署前已存在 containerd 等二进制。
+- 管理员可在节点 `/etc/profile.d/runtime-path.sh` 中配置 `export PATH="/usr/local/sbin:/usr/local/bin:$PATH"`；sudo 部署还需检查 sudoers 的 `secure_path`。配置后必须从页面重新执行部署预检查，以实际执行环境的结果为准。
+- 发布时除同步安装、验证脚本外，必须更新包含 `PrecheckService` 的后端程序；只同步 Shell 脚本不会启用新的预检查规则。独立运行步骤入口不经过页面预检查，执行前需自行确认 PATH。
+
+回归覆盖 PATH 缺失、空值、漏掉任一目录、近似目录名、顺序变化、末尾斜杠，以及 root/sudo 和未安装二进制时的预检查行为。撤回与旧修补绑定的 Bash 测试断言，保留原有配置渲染及诊断回归。本次测试结果见下方验证记录。
+
+### 12.3 本次验证结果
+
+- 使用 JDK 17、离线 Maven 及预加载 Byte Buddy agent 执行测试：`mvn -o -Dtest=io.kubefactory.installer.PrecheckServiceTest,io.kubefactory.installer.InstallPreviewServiceTest -DforkCount=0 test`，共 23 项通过，无失败、错误或跳过。预检查结果持久化和任务失败判定经过真实 Spring/H2 集成测试，SSH 输出通过 mock 提供。
+- 初次按简单类名选择测试时，构建目录残留的旧包 `io.kubefoundry` 测试也被选中，旧测试应用上下文失败；最终按当前完整类名重跑，结果为 `BUILD SUCCESS`。未删除或修改旧构建文件。
+- 相关文件 UTF-8/LF 与 `git diff --check` 通过。WSL 返回 `Wsl/E_ACCESSDENIED`，Git Bash 启动 MSYS 内核对象返回 `0xC0000022`，因此本次未能执行 Bash 回归，不沿用历史结果作为本次通过证明。
+- 未打包、提交 Git、连接内网节点或执行现场部署。
+
+## 13. 统一 runc 目录并在部署入口补齐 PATH（历史方案）
+
+用户进一步明确：runc 统一安装到 `/usr/local/bin`，PATH 在部署执行阶段缺失时自动补齐，不放到部署预检查中。第 12 节新增的 `runtime_path` 预检查、PATH 采集和对应测试已全部撤回，预检查服务恢复原有职责。
+
+### 13.1 安装和执行行为
+
+- `16-install-containerd.sh` 的 runc 安装目标改为 `/usr/local/bin/runc`，与 containerd、nerdctl、buildkitd、buildctl 和 Helm 的可执行文件目录一致。CNI 插件仍放在 `/opt/cni/bin`，RPM 安装的 Kubernetes 工具仍由软件包决定目录。
+- Web 部署生成的 `runtime.env` 增加下列 Shell 逻辑。安装、步骤验证和恢复命令都在运行脚本前 source 此文件；每个 SSH/sudo 会话分别判断并补齐，避免只在前一步 export、后续新进程再次丢失 PATH。
+- `scripts/run-step.sh` 在加载调用方的 runtime 文件后执行同样的逻辑，覆盖独立执行安装及验证脚本；旧 `scripts/lib/exec_script.sh` 的 SSH 注入头也在目标节点判断 PATH，不使用管理端的 PATH 代替。
+
+```bash
+case ":${PATH:-}:" in
+    *:/usr/local/bin:*) ;;
+    *) export PATH="/usr/local/bin${PATH:+:$PATH}" ;;
+esac
+```
+
+按冒号分隔的完整目录判断，已包含时保持原顺序；缺失时在最前面补入 `/usr/local/bin`，保留其他目录。PATH 未设置或为空时不会引入空目录项；重复加载不重复追加，也不会把 `/usr/local/bin-old` 或 `/usr/local/bin/tools` 当作目标目录。补齐后通过 export 传给步骤及其子进程。
+
+该修改作用于部署执行环境，每次部署会话都自动处理；不依赖修改 `/etc/profile` 或 sudoers。管理员交互终端和其他 systemd 服务的 PATH 不由该逻辑修改。runc 的安装目标已变更，节点上以前遗留的 `/usr/local/sbin/runc` 不在本次代码修改中自动删除，已有同名版本需在实际升级节点上核对。
+
+### 13.2 验证范围
+
+新增运行时脚本测试覆盖 PATH 未设置、空值、缺失、已有目录位于不同位置、近似目录及带空格目录，并执行两次加载以验证幂等性及子进程继承。独立入口 Bash 回归增加安装/验证两类目标的 PATH 自动补齐、保持原顺序和子进程继承检查。实际验证结果见下方记录。
+
+本次使用 JDK 17 和离线 Maven 执行 `RuntimeEnvRendererTest`、`PrecheckServiceTest`、`RemoteStepRunnerTest`，构建成功：38 项通过，11 项因无可用 Bash 跳过，无失败或错误。其中 9 项为新增 Linux PATH 行为用例，另 2 项为既有 Bash 集成用例。Git Bash 仍因 MSYS 内核对象权限限制无法启动，新增独立入口 Bash 回归未执行；不将跳过用例视为通过。相关文件 UTF-8/LF 和 `git diff --check` 通过。未打包、提交 Git 或执行现场部署。
+
+## 14. PATH 配置集中到环境准备步骤
+
+2026-10-28，按用户要求，将 PATH 判断和补齐逻辑集中到 `scripts/steps/phase2_k8s_base/15-environment-config.sh`，使用直接的 Bash 条件判断和文件写入，不新增函数。撤回 `runtime.env` 生成器、SSH 注入头及独立入口中的补齐逻辑和相应测试；runc 安装目标保持 `/usr/local/bin/runc`。
+
+缺少完整的 `/usr/local/bin` 目录项时，环境配置步骤创建 `/etc/profile.d/kubefactory-path.sh`（权限 0644），并立即 source，使当前步骤和后续登录会话均能使用。保存的 profile 同样按完整目录判断，重复加载不会重复补入，保留其余 PATH。目录已经存在时不写文件。该文件带 KubeFactory 标记，沿用现有所有权检查，并纳入重置清理和重置验证，避免覆盖同名外部文件。
+
+`verify-15-environment-config.sh` 增加一条只读 PATH 判断，防止旧环境其余配置已完成时直接跳过环境步骤；页面部署预检查不增加 PATH 项。后续 Web 步骤使用 `bash -lc`，由系统 `/etc/profile` 加载 profile；单独从已经打开的终端运行后续脚本时，需先 source `/etc/profile.d/kubefactory-path.sh` 或重新登录。
+
+环境脚本回归增加 profile 生成及权限、后续会话生效、重复加载、子进程继承、已有 PATH 时不改写文件，以及步骤验证缺 PATH 时返回 10 的场景。Git Bash 在启动时仍报 MSYS 内核对象权限错误 `0xC0000022`，因此本次 Bash 语法检查及回归未实际执行。改动文件 UTF-8/LF 与 `git diff --check` 通过；未打包、提交 Git 或部署到现场。

@@ -17,12 +17,23 @@ for managed_file in \
     /etc/systemd/system/kubefactory-disable-swap.service \
     /etc/modules-load.d/kubefactory-k8s.conf \
     /etc/sysctl.d/99-kubefactory-k8s.conf \
-    /etc/security/limits.d/99-kubefactory.conf; do
+    /etc/security/limits.d/99-kubefactory.conf \
+    /etc/profile.d/kubefactory-path.sh; do
     kf_require_owned_or_absent "${managed_file}" || {
         log_error "配置文件已存在且不属于 KubeFactory: ${managed_file}"
         exit 1
     }
 done
+
+# 补齐当前会话和后续登录会话的 PATH。
+if [[ ":${PATH:-}:" != *:/usr/local/bin:* ]]; then
+    printf '%s\n' '# Managed by KubeFactory v0.3.2' \
+        '[[ ":${PATH:-}:" == *:/usr/local/bin:* ]] || export PATH="/usr/local/bin${PATH:+:$PATH}"' \
+        > /etc/profile.d/kubefactory-path.sh
+    chmod 644 /etc/profile.d/kubefactory-path.sh
+    source /etc/profile.d/kubefactory-path.sh
+    log_info "PATH 已补充 /usr/local/bin"
+fi
 
 # 升级后使用新文件名；仅清理带原首行标记的旧文件，防止重复加载旧配置。
 legacy_environment_files=(

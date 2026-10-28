@@ -11,7 +11,7 @@ PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 TEST_ROOT=$(mktemp -d)
 trap 'rm -rf -- "${TEST_ROOT}"' EXIT
 export TEST_ROOT
-mkdir -p "${TEST_ROOT}"/{bin,etc/systemd/system,etc/modules-load.d,etc/sysctl.d,etc/security/limits.d}
+mkdir -p "${TEST_ROOT}"/{bin,etc/systemd/system,etc/modules-load.d,etc/sysctl.d,etc/security/limits.d,etc/profile.d}
 cp "${PROJECT_ROOT}/scripts/lib/managed_config.sh" "${TEST_ROOT}/managed_config.sh"
 sed "s|/etc/|${TEST_ROOT}/etc/|g" "${PROJECT_ROOT}/scripts/steps/phase2_k8s_base/15-environment-config.sh" > "${TEST_ROOT}/step.sh"
 printf 'net.ipv4.ip_forward=0\n# user configuration\n' > "${TEST_ROOT}/etc/sysctl.conf"
@@ -39,8 +39,22 @@ log_info() { echo "$*"; }
 log_success() { echo "SUCCESS $*"; }
 log_error() { echo "ERROR $*"; }
 export -f log_info log_success log_error
-run_step() { (cd "${TEST_ROOT}" && bash ./step.sh) > "${TEST_ROOT}/output" 2>&1; }
+run_step() { (cd "${TEST_ROOT}" && PATH="${TEST_ROOT}/bin:/usr/bin:/bin" bash ./step.sh) > "${TEST_ROOT}/output" 2>&1; }
 run_step
+# 配置在后续会话加载，重复加载保持 PATH 不变，并传给子进程。
+[ "$(stat -c '%a' "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh")" = 644 ]
+(
+    export PATH=/usr/bin:/bin
+    source "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh"
+    source "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh"
+    [ "${PATH}" = /usr/local/bin:/usr/bin:/bin ]
+    [ "$(/bin/bash -c 'printf "%s" "$PATH"')" = "${PATH}" ]
+)
+# 已含目标目录时环境配置步骤不重写 profile 文件。
+cp -p "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh" "${TEST_ROOT}/expected-profile"
+(cd "${TEST_ROOT}" && PATH="${TEST_ROOT}/bin:/usr/local/bin:/usr/bin:/bin" bash ./step.sh) > "${TEST_ROOT}/output" 2>&1
+cmp "${TEST_ROOT}/expected-profile" "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh"
+[ "$(stat -c '%y' "${TEST_ROOT}/expected-profile")" = "$(stat -c '%y' "${TEST_ROOT}/etc/profile.d/kubefactory-path.sh")" ]
 printf 'nameserver 8.8.8.8\n' > "${TEST_ROOT}/expected-resolv"
 cmp "${TEST_ROOT}/expected-resolv" "${TEST_ROOT}/etc/resolv.conf"
 [ "$(cat "${TEST_ROOT}/value")" = 1 ]
@@ -111,7 +125,12 @@ sed -e "s|/etc/|${TEST_ROOT}/etc/|g" -e "s|/proc/modules|${TEST_ROOT}/modules|g"
 printf 'overlay\nbr_netfilter\n' > "${TEST_ROOT}/modules"
 printf '#!/bin/bash\nexit 0\n' > "${TEST_ROOT}/bin/swapon"
 chmod +x "${TEST_ROOT}/bin/swapon"
-bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
+PATH="/usr/local/bin:${PATH}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
+code=0
+PATH="${TEST_ROOT}/bin:/usr/bin:/bin" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
+[ "${code}" = 10 ]
+grep -Fq 'PATH 缺少 /usr/local/bin' "${TEST_ROOT}/output"
+export PATH="/usr/local/bin:${PATH}"
 for content in '' '# nameserver 8.8.8.8' 'nameserver # missing address'; do
     printf '%s' "${content}" > "${TEST_ROOT}/etc/resolv.conf"
     code=0

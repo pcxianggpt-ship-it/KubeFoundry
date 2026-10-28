@@ -56,7 +56,7 @@ kf_install_replacement containerd.service /etc/systemd/system/containerd.service
     containerd.service 0644 || { log_error "containerd service 存在未受管变更"; exit 1; }
 
 # 安装runc
-install -m 755 runcv1.3.3.${ARCH} /usr/local/sbin/runc
+install -m 755 runcv1.3.3.${ARCH} /usr/local/bin/runc
 
 # 安装cni-plugins
 mkdir -p /opt/cni/bin
