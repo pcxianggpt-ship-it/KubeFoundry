@@ -11,6 +11,9 @@ tools="$KF_SYSTEM_ROOT/var/lib/kubefactory/jobs/101/etcd-restore/tools"
 backup="$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
 mkdir -p "$tools" "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd" "$KF_SYSTEM_ROOT/etc/kubernetes/manifests" "$KF_SYSTEM_ROOT/run" "$TMP/bin"
 chmod 0700 "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd" "$tools"
+# 普通账号所有、公共可写的父目录不再阻止导入；目标目录仍保持私有权限。
+chown 1002 "$KF_SYSTEM_ROOT/var/lib/kubefactory/jobs/$KF_IMPORT_JOB_ID"
+chmod 0777 "$KF_SYSTEM_ROOT/var/lib/kubefactory/jobs/$KF_IMPORT_JOB_ID"
 printf 'preserve-old-backup\n' > "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd/keep.db"
 cp "$ROOT/tools/yq_linux_amd64" "$tools/yq"
 cat > "$tools/etcdutl" <<'EOF'

@@ -46,11 +46,13 @@ etcd_data_container=$(KUBECONFIG="${kubeconfig}" kubectl -n kube-system get pod 
     && [[ "${etcd_data_container}" =~ ^/[A-Za-z0-9._/-]+$ ]] \
     && [ "${etcd_data_host}" != / ] && [ "${etcd_data_container}" != / ] \
     && [ -d "${etcd_data_host}" ] && [ ! -L "${etcd_data_host}" ] \
-    && [ "$(realpath -e -- "${etcd_data_host}")" = "${etcd_data_host}" ] \
     && { [ -z "${KF_ETCD_DATA_DIR:-}" ] || [ "${etcd_data_host}" = "${KF_ETCD_DATA_DIR}" ]; } || {
         log_error "etcd 数据卷路径无效"
         exit 1
     }
+case "${etcd_data_host}/" in
+    */./*|*/../*) log_error "etcd 数据卷路径含越界片段"; exit 1 ;;
+esac
 
 for target in "${backup_script}" "${service_unit}" "${timer_unit}"; do
     kf_require_owned_or_absent "${target}" || {

@@ -7,7 +7,9 @@ trap 'rm -rf -- "${TMP}"' EXIT
 SYSTEM_ROOT="${TMP}/root"
 BIN="${TMP}/bin"
 mkdir -p "${BIN}" "${SYSTEM_ROOT}/etc/kubernetes"
-mkdir -p "${SYSTEM_ROOT}/home/k8s_install/etcd_root"
+# 备份安装同样允许数据目录的祖先通过符号链接访问。
+mkdir -p "${SYSTEM_ROOT}/home-real/k8s_install/etcd_root"
+ln -s "${SYSTEM_ROOT}/home-real" "${SYSTEM_ROOT}/home"
 touch "${SYSTEM_ROOT}/etc/kubernetes/admin.conf"
 
 cat > "${BIN}/systemctl" <<'EOF'

@@ -12,41 +12,20 @@ umask 077
 
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 phase() { printf '[INFO] ETCD_RESTORE_PHASE=%s\n' "$1"; }
+# 只校验敏感目标目录本身，不检查父路径的属主、权限或符号链接。
 safe_dir() {
-    local path="$1" policy="${2:-root}" current='' part mode owner logical allow_login=0
-    local -a parts
+    local path="$1" mode
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "目录路径不安全"
-    if [ "$policy" = work ] && [ -n "$work_root" ] && [[ "$path/" = "$work_root/"* ]]; then
-        allow_login=1
-    fi
-    IFS=/ read -r -a parts <<< "$path"
-    for part in "${parts[@]}"; do
-        [ -n "$part" ] || continue
-        [[ "$part" != . && "$part" != .. ]] || fail "目录含越界片段"
-        current="${current}/${part}"
-        [ -d "$current" ] && [ ! -L "$current" ] || fail "目录不存在或包含符号链接: $current"
-        owner=$(stat -c %u -- "$current")
-        if [ "$owner" != 0 ]; then
-            # 仅放行原工作目录及其父链；数据目录、暂存目录及其子目录仍必须属于 root。
-            [ "$allow_login" = 1 ] && [ "$owner" = "$login_uid" ] \
-                && [[ "$work_root/" = "$current/"* ]] \
-                || fail "目录必须属于 root 或原工作目录的已验证登录账号: $current"
-            logical=${current#"${root:-}"}
-            case "$logical" in
-                /etc|/etc/*|/usr|/usr/*|/var|/var/*|/root|/root/*|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/lib64|/lib64/*|/boot|/boot/*)
-                    fail "系统目录必须属于 root: $current" ;;
-            esac
-        fi
-        mode=$(stat -c %a -- "$current")
-        if (( (8#${mode} & 0022) != 0 )); then
-            [ "$current" = /tmp ] && [ "$owner" = 0 ] && (( (8#${mode} & 01000) != 0 )) \
-                || fail "目录允许组或其他账号写入: $current"
-        fi
-    done
+    case "$path/" in */./*|*/../*) fail "目录含越界片段" ;; esac
+    [ -d "$path" ] && [ ! -L "$path" ] || fail "目录不存在或为符号链接: $path"
+    [ "$(stat -c %u -- "$path")" = 0 ] || fail "目录必须属于 root: $path"
+    mode=$(stat -c %a -- "$path")
+    (( (8#${mode} & 0022) == 0 )) || fail "目录允许组或其他账号写入: $path"
 }
 safe_file() {
     local path="$1" mode
-    safe_dir "$(dirname -- "$path")"
+    [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "文件路径不安全"
+    case "$path/" in */./*|*/../*) fail "文件路径含越界片段" ;; esac
     [ -f "$path" ] && [ ! -L "$path" ] || fail "文件不存在或不是普通文件: $path"
     [ "$(stat -c %u -- "$path")" = 0 ] || fail "文件必须属于 root: $path"
     mode=$(stat -c %a -- "$path")
@@ -138,8 +117,8 @@ work_root=${KF_RESTORE_WORK_DIR:-}
 if [ -n "$work_root" ]; then
     [[ "$work_root" =~ ^/[A-Za-z0-9._/-]+$ ]] && [ "$work_root" != / ] \
         || fail "原安装工作目录无效"
-    safe_dir "$work_root" work
-    [ "$(realpath -e -- "$work_root")" = "$work_root" ] || fail "原安装工作目录含重定向"
+    case "$work_root/" in */./*|*/../*) fail "原安装工作目录含越界片段" ;; esac
+    [ -d "$work_root" ] || fail "原安装工作目录不存在"
 fi
 safe_dir "$backup_dir"
 [ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
@@ -228,9 +207,8 @@ data=$(yq -r '.spec.volumes[] | select(.name == "etcd-data") | .hostPath.path' "
 mount=$(yq -r '.spec.containers[] | select(.name == "etcd") | .volumeMounts[] | select(.name == "etcd-data") | .mountPath' "$manifest")
 [ "$container_data" = "$mount" ] || fail "etcd 数据卷与运行参数不一致"
 [ "$data" = "${KF_RESTORE_ETCD_DATA_DIR:-}" ] || fail "etcd 数据目录与原安装快照不一致"
-safe_dir "$data" work
+safe_dir "$data"
 [ "$(stat -c %u -- "$data")" = 0 ] || fail "etcd 数据目录必须属于 root: $data"
-safe_dir "$(dirname "$data")" work
 if mountpoint -q -- "$data"; then fail "etcd 数据目录是挂载点，不能安全原子切换"; fi
 [ "$(stat -c %d "$data")" = "$(stat -c %d "$(dirname "$data")")" ] || fail "etcd 数据目录与父目录不在同一文件系统"
 available_kb=$(df -Pk "$(dirname "$data")" | awk 'NR==2 {print $4}')
@@ -238,7 +216,6 @@ snapshot_bytes=$(stat -c %s "$backup_dir/$KF_RESTORE_BACKUP_ID")
 [[ "$available_kb" =~ ^[0-9]+$ ]] && (( available_kb * 1024 >= snapshot_bytes * 2 + 134217728 )) \
     || fail "磁盘空间不足，必须先为新数据目录及保留原数据准备空间"
 safe_dir "$backup_dir"
-[ "$(realpath -e "$data")" = "$data" ] || fail "数据目录含重定向"
 for component in kube-apiserver kube-controller-manager kube-scheduler; do
     component_image=$(yq -r '.spec.containers[0].image' "$manifests/$component.yaml")
     [[ "$component_image" = *":v${KF_RESTORE_K8S_VERSION}" ]] || fail "控制面镜像与原安装版本不一致"
@@ -420,7 +397,8 @@ etcd_tool snapshot restore "$snapshot_input" \
     --data-dir="$new_data" --name="$member" --initial-cluster="$cluster" \
     --initial-advertise-peer-urls="$peer" --initial-cluster-token="kubefactory-restore-${KF_RESTORE_JOB_ID}" \
     --bump-revision=1000000000000 --mark-compacted > "$evidence/restore.txt" 2>&1
-safe_dir "$staging/new/member" work
+safe_dir "$staging/new"
+safe_dir "$staging/new/member"
 [ -s "$staging/new/member/snap/db" ] || fail "新 etcd 数据目录未完整生成；原数据未改动"
 # 暂停前最后一次核对被固定的快照和静态清单。
 [ "$(validate_backup "$KF_RESTORE_BACKUP_ID")" = "$details" ] || fail "恢复准备期间备份发生变化"

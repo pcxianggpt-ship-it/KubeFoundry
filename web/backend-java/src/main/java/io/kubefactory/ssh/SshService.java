@@ -220,7 +220,7 @@ public final class SshService {
             for (String part : normalized.substring(0, separator).split("/")) {
                 if (part.isEmpty()) continue;
                 current += "/" + part;
-                requireSafeRemoteDirectory(current, sftp.lstat(current));
+                requireRemoteDirectory(current, sftp.stat(current));
             }
             SftpClient.Attributes attrs = sftp.lstat(normalized);
             if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
@@ -293,7 +293,7 @@ public final class SshService {
             current += "/" + segment;
             SftpClient.Attributes attributes;
             try {
-                attributes = sftp.lstat(current);
+                attributes = sftp.stat(current);
             } catch (SftpException exception) {
                 if (exception.getStatus() != SftpConstants.SSH_FX_NO_SUCH_FILE
                         && exception.getStatus() != SftpConstants.SSH_FX_NO_SUCH_PATH) {
@@ -306,16 +306,16 @@ public final class SshService {
                         throw mkdirException;
                     }
                 }
-                attributes = sftp.lstat(current);
+                attributes = sftp.stat(current);
             }
-            requireSafeRemoteDirectory(current, attributes);
+            requireRemoteDirectory(current, attributes);
         }
     }
 
-    private static void requireSafeRemoteDirectory(
+    private static void requireRemoteDirectory(
             String remotePath, SftpClient.Attributes attributes) {
-        if (attributes.isSymbolicLink() || !attributes.isDirectory()) {
-            throw new IllegalArgumentException("远端目录不是安全的普通目录: " + remotePath);
+        if (!attributes.isDirectory()) {
+            throw new IllegalArgumentException("远端目录路径不是目录: " + remotePath);
         }
     }
 

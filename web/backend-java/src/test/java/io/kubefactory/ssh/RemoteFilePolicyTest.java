@@ -22,40 +22,35 @@ class RemoteFilePolicyTest {
     }
 
     @Test
-    void completePrecheckReportsPassAndSpecificFailureWithoutNestedArithmeticParsing() throws Exception {
+    void acceptsOtherOwnersAndWritableParentDirectoriesForRootAndSudo() throws Exception {
         Path home = Files.createDirectory(temporary.resolve("app"));
-        Files.setAttribute(home, "unix:uid", 1001);
-        Path work = Files.createDirectory(home.resolve("k8s_install"));
-        String command = "export KF_SSH_LOGIN_UID=1001\n" + RemoteFilePolicy.precheckCommand(work.toString());
-        Result pass = bash(command);
-        assertThat(pass.code()).isZero();
-        assertThat(pass.output()).contains("__KF__WORK_PATH=pass").doesNotContain("WORK_PATH=fail");
         Files.setAttribute(home, "unix:uid", 1002);
-        Result fail = bash(command);
-        assertThat(fail.code()).isZero();
-        assertThat(fail.output()).contains("__KF__WORK_PATH=fail", "__KF__WORK_PATH_DETAIL=KF_FILE_ERROR:",
-                home.toString(), "UID=1002");
-    }
-
-    @Test
-    void acceptsLoginOwnedParentAndRootOwnedWorkDirectoryOnlyInConfiguredScope() throws Exception {
-        Path home = Files.createDirectory(temporary.resolve("app"));
-        Files.setAttribute(home, "unix:uid", 1001);
         Path work = Files.createDirectory(home.resolve("k8s_install"));
-        assertThat(run("1001", work, "checked_dir " + q(work) + " 0").code()).isZero();
-        Result outside = run("1001", temporary.resolve("other"), "checked_dir " + q(work) + " 0");
-        assertThat(outside.code()).isEqualTo(73);
-        assertThat(outside.output()).contains(home.toString(), "UID=1001");
-        assertThat(run("0", work, "checked_dir " + q(work) + " 0").code()).isEqualTo(73);
-        Result other = run("1002", work, "checked_dir " + q(work) + " 0");
-        assertThat(other.code()).isEqualTo(73);
+        Path source = Files.writeString(temporary.resolve("source"), "uploaded");
+        for (String permissions : java.util.List.of("rwx------", "rwxr-xr-x", "rwxrwxr-x", "rwxrwxrwx")) {
+            Files.setPosixFilePermissions(home, java.nio.file.attribute.PosixFilePermissions.fromString(permissions));
+            for (String uid : java.util.List.of("0", "1001")) {
+                Path target = work.resolve("target-" + uid);
+                assertThat(run(uid, work, "atomic_install " + q(source) + " " + q(target)).code()).isZero();
+                assertThat(target).hasContent("uploaded");
+            }
+            assertThat(Files.getPosixFilePermissions(home)).isEqualTo(
+                    java.nio.file.attribute.PosixFilePermissions.fromString(permissions));
+            assertThat(Files.getAttribute(home, "unix:uid")).isEqualTo(1002);
+        }
     }
 
     @Test
-    void rootAndSudoUseSameRulesForRootOwnedDirectoriesAndTmp() throws Exception {
-        for (String uid : java.util.List.of("0", "1001")) {
-            assertThat(run(uid, temporary, "checked_dir " + q(temporary) + " 0\nchecked_dir /tmp 0").code()).isZero();
-        }
+    void acceptsSymlinkedParentsForCreationAndAtomicUploads() throws Exception {
+        Path actual = Files.createDirectory(temporary.resolve("actual"));
+        Path link = Files.createSymbolicLink(temporary.resolve("app"), actual);
+        Path missing = link.resolve("k8s_install/nested");
+        assertThat(run("0", link, "checked_dir " + q(missing) + " 2").code()).isZero();
+        assertThat(actual.resolve("k8s_install")).doesNotExist();
+        Path source = Files.writeString(temporary.resolve("source"), "uploaded");
+        assertThat(run("0", link, "atomic_install " + q(source) + " " + q(missing.resolve("target"))).code()).isZero();
+        assertThat(actual.resolve("k8s_install/nested/target")).hasContent("uploaded");
+        assertThat(Files.isSymbolicLink(link)).isTrue();
     }
 
     @Test
@@ -67,30 +62,34 @@ class RemoteFilePolicyTest {
         assertThat(Files.getAttribute(missing, "unix:uid")).isEqualTo(0);
         assertThat(Files.getPosixFilePermissions(missing)).isEqualTo(
                 java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertThat(Files.getPosixFilePermissions(missing.getParent())).isEqualTo(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     @Test
-    void refusesWritableParentsSymlinksSpecialFilesAndTraversal() throws Exception {
-        Path shared = Files.createDirectory(temporary.resolve("shared"));
-        Files.setPosixFilePermissions(shared, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxr-x"));
-        assertThat(run("1001", shared, "checked_dir " + q(shared) + " 0").output()).contains("允许组或其他账号写入");
-        Path link = Files.createSymbolicLink(temporary.resolve("link"), temporary);
-        assertThat(run("0", temporary, "checked_dir " + q(link) + " 0").code()).isEqualTo(73);
+    void stillRejectsSymlinkFileTargetsSpecialFilesTraversalAndDirectoryObstructions() throws Exception {
+        Path target = Files.writeString(temporary.resolve("target"), "untouched");
+        Path link = Files.createSymbolicLink(temporary.resolve("link"), target);
         assertThat(run("0", temporary, "checked_file " + q(link)).code()).isEqualTo(73);
+        assertThat(target).hasContent("untouched");
         assertThat(run("0", temporary, "mkfifo " + q(temporary.resolve("pipe"))
                 + "\nchecked_file " + q(temporary.resolve("pipe"))).code()).isEqualTo(73);
         assertThat(run("0", temporary, "checked_dir " + q(temporary + "/../escape") + " 2").code()).isEqualTo(73);
+        assertThat(run("0", temporary, "checked_dir relative/path 2").code()).isEqualTo(73);
+        Result obstruction = run("0", temporary, "checked_dir " + q(target.resolve("nested")) + " 1");
+        assertThat(obstruction.code()).isEqualTo(73);
+        assertThat(obstruction.output()).contains(target.toString(), "路径不是普通目录");
     }
 
     @Test
-    void effectiveAclWriteIsRejectedAndDefaultAclCannotBroadenCreatedPermissions() throws Exception {
+    void acceptsEffectiveAclWriteAndKeepsExplicitModesForNewDirectories() throws Exception {
         assumeTrue(new ProcessBuilder("bash", "-c", "command -v setfacl").start().waitFor() == 0);
         Path acl = Files.createDirectory(temporary.resolve("acl"));
-        Result write = run("1001", acl, "setfacl -m u:1002:rwx " + q(acl) + "\nchecked_dir " + q(acl) + " 0");
-        assertThat(write.code()).isEqualTo(73);
+        Result write = run("0", acl, "setfacl -m u:1002:rwx " + q(acl) + "\nchecked_dir " + q(acl) + " 0");
+        assertThat(write.code()).isZero();
         Path parent = Files.createDirectory(temporary.resolve("default-acl"));
         Path child = parent.resolve("child");
-        Result create = run("1001", parent, "setfacl -m d:u:1002:rwx " + q(parent)
+        Result create = run("0", parent, "setfacl -m d:u:1002:rwx " + q(parent)
                 + "\nchecked_dir " + q(child) + " 1\nstat -c '%a' " + q(child));
         assertThat(create.code()).isZero();
         assertThat(create.output()).contains("755");
@@ -125,7 +124,10 @@ class RemoteFilePolicyTest {
     }
 
     private Result run(String uid, Path work, String command) throws Exception {
-        String script = "login_uid=" + uid + "\nwork_root=" + q(work) + "\n" + RemoteFilePolicy.SCRIPT + command;
+        SshSession session = new SshSession(org.mockito.Mockito.mock(org.apache.sshd.client.session.ClientSession.class));
+        session.rootContext(uid);
+        session.workDirectory(work.toString());
+        String script = RemoteFilePolicy.script(session) + command;
         return bash(script);
     }
 

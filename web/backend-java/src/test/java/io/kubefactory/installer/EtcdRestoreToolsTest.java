@@ -30,7 +30,7 @@ class EtcdRestoreToolsTest {
         }
         ArgumentCaptor<String> commands = ArgumentCaptor.forClass(String.class);
         verify(ssh, times(3)).execute(eq(session), commands.capture(), any());
-        assertThat(commands.getAllValues().get(0)).contains("mkdir -m 0700", "stat -c %u", "0022", "! -L");
+        assertThat(commands.getAllValues().get(0)).contains("mkdir -p -m 0700", "stat -c %u", "0022", "! -L");
         assertThat(commands.getAllValues().get(1)).contains("chmod 0700", "chmod 0755");
         assertThat(commands.getAllValues().get(2)).contains("rm -rf --one-file-system", directory, "stat -c %u");
     }

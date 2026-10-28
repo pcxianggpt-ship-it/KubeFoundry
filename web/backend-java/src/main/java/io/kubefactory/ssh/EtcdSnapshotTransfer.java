@@ -96,28 +96,15 @@ final class EtcdSnapshotTransfer {
             target="$tools/snapshot.db"
             payload="$stage/payload"
             fail() { printf 'KF_FILE_ERROR: %s: %s\\n' "$1" "$2" >&2; exit 73; }
-            root_chain() {
-                local path="$1" create="$2" current="${system_root:-/}" segment mode
-                local -a segments
+            tools_dir() {
+                local path="$1" create="$2"
                 [[ "$path" = "$system_root/"* ]] || fail "$path" '目标越界'
-                [ -d "$current" ] && [ ! -L "$current" ] || fail "$current" '根目录异常'
-                [ "$(stat -c '%u' -- "$current")" = 0 ] || fail "$current" '根目录必须属于 root'
-                mode=$(stat -c '%a' -- "$current")
-                (( (8#$mode & 0022) == 0 )) || fail "$current" '根目录可被其他账号写入'
-                IFS=/ read -r -a segments <<< "${path#"$system_root/"}"
-                for segment in "${segments[@]}"; do
-                    [ -n "$segment" ] && [ "$segment" != . ] && [ "$segment" != .. ] || fail "$path" '非法目录片段'
-                    current="${current%/}/$segment"
-                    [ ! -L "$current" ] || fail "$current" '目录为符号链接'
-                    if [ ! -e "$current" ]; then
-                        [ "$create" = 1 ] || fail "$current" '目录不存在'
-                        mkdir -m 0700 -- "$current" || fail "$current" '创建目录失败'
-                    fi
-                    [ -d "$current" ] && [ "$(stat -c '%u' -- "$current")" = 0 ] || fail "$current" '目录必须属于 root'
-                    mode=$(stat -c '%a' -- "$current")
-                    (( (8#$mode & 0022) == 0 )) || fail "$current" '目录可被其他账号写入'
-                done
-                [ "$(stat -c '%a' -- "$tools")" = 700 ] || fail "$tools" '快照工具目录必须为0700'
+                if [ "$create" = 1 ]; then
+                    mkdir -p -m 0700 -- "$path" || fail "$path" '创建快照工具目录失败'
+                fi
+                [ -d "$path" ] && [ ! -L "$path" ] \
+                    && [ "$(stat -c '%u:%a' -- "$path")" = 0:700 ] \
+                    || fail "$path" '快照工具目录必须为 root 所有的0700真实目录'
             }
             private_file() {
                 local path="$1" owner="$2"
@@ -128,16 +115,7 @@ final class EtcdSnapshotTransfer {
                 [ ! -L "$target" ] || fail "$target" '快照目标为符号链接'
                 if [ -e "$target" ]; then private_file "$target" 0; fi
             }
-            tmp_check() {
-                local tmp="$system_root/tmp" mode
-                [ -d "$tmp" ] && [ ! -L "$tmp" ] && [ "$(stat -c '%u' -- "$tmp")" = 0 ] || fail "$tmp" '临时父目录异常'
-                mode=$(stat -c '%a' -- "$tmp")
-                if (( (8#$mode & 0022) != 0 )); then
-                    (( (8#$mode & 01000) != 0 )) || fail "$tmp" '共享临时目录缺少sticky位'
-                fi
-            }
             stage_check() {
-                tmp_check
                 [ -d "$stage" ] && [ ! -L "$stage" ] || fail "$stage" '登录暂存不是普通目录'
                 [ "$(stat -c '%u:%a' -- "$stage")" = "$login_uid:700" ] || fail "$stage" '登录暂存属主或0700权限异常'
                 private_file "$payload" "$login_uid"
@@ -145,11 +123,10 @@ final class EtcdSnapshotTransfer {
             """;
 
     static final String PREPARE_ROOT = """
-            root_chain "$tools" 1
+            tools_dir "$tools" 1
             target_check
             [ ! -e "$upload" ] && [ ! -L "$upload" ] || fail "$upload" '上传暂存已存在，请先执行导入清理'
             if [ "$login_uid" != 0 ]; then
-                tmp_check
                 [ ! -e "$stage" ] && [ ! -L "$stage" ] || fail "$stage" '登录暂存已存在，请先执行导入清理'
             fi
             (set -C; : > "$upload") || fail "$upload" '无法独占创建上传暂存'
@@ -159,7 +136,6 @@ final class EtcdSnapshotTransfer {
 
     static final String PREPARE_LOGIN = """
             [ "$(id -u)" = "$login_uid" ] || fail "$stage" '登录UID不匹配'
-            tmp_check
             mkdir -m 0700 -- "$stage" || fail "$stage" '无法独占创建登录暂存'
             (set -C; : > "$payload") || fail "$payload" '无法独占创建登录暂存文件'
             chmod 0600 -- "$payload"
@@ -167,7 +143,7 @@ final class EtcdSnapshotTransfer {
             """;
 
     static final String PLACE = """
-            root_chain "$tools" 0
+            tools_dir "$tools" 0
             private_file "$upload" 0
             target_check
             if [ "$login_uid" != 0 ]; then
@@ -180,13 +156,12 @@ final class EtcdSnapshotTransfer {
             """;
 
     static final String CLEANUP = """
-            root_chain "$tools" 0
+            tools_dir "$tools" 0
             if [ -e "$upload" ] || [ -L "$upload" ]; then
                 private_file "$upload" 0
                 rm -f -- "$upload" || fail "$upload" '删除上传暂存失败'
             fi
             if [ "$login_uid" != 0 ] && { [ -e "$stage" ] || [ -L "$stage" ]; }; then
-                tmp_check
                 [ -d "$stage" ] && [ ! -L "$stage" ] || fail "$stage" '登录暂存不是普通目录'
                 [ "$(stat -c '%u:%a' -- "$stage")" = "$login_uid:700" ] || fail "$stage" '登录暂存属主或权限异常'
                 if [ -e "$payload" ] || [ -L "$payload" ]; then

@@ -138,7 +138,7 @@ class PrecheckServiceTest {
     }
 
     @Test
-    void reportsWorkDirectoryFailuresSeparatelyFromSshAndSudo() throws Exception {
+    void ignoresLegacyParentPathSafetyFailuresAndDoesNotReportAPathSafetyResult() throws Exception {
         when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
                 eq("web-precheck-node-env"), any(), any()))
                 .thenReturn(new RemoteStepRunner.CommandOutcome(0, healthyOutput("""
@@ -147,13 +147,10 @@ class PrecheckServiceTest {
                         """), "", "logs/path-check.log"));
         long jobId = service.start(cluster.getId());
         assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("failed");
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("success");
         assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
-                .filteredOn(result -> "work_path".equals(result.getCheckKey()))
-                .allSatisfy(result -> {
-                    assertThat(result.getStatus()).isEqualTo("fail");
-                    assertThat(result.getDetail()).contains("/home/app", "UID=1002");
-                });
+                .extracting(PrecheckResult::getCheckKey)
+                .doesNotContain("work_path");
         assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
                 .filteredOn(result -> List.of("ssh", "user").contains(result.getCheckKey()))
                 .allSatisfy(result -> assertThat(result.getStatus()).isEqualTo("pass"));
@@ -312,7 +309,6 @@ class PrecheckServiceTest {
                 __KF__USER=0
                 __KF__LOGIN_USER=0
                 __KF__PRIVILEGE_MODE=root
-                __KF__WORK_PATH=pass
                 __KF__OS=Kylin Linux Advanced Server V10
                 __KF__OS_RELEASE__ID="kylin"
                 __KF__OS_RELEASE__VERSION_ID="V10"

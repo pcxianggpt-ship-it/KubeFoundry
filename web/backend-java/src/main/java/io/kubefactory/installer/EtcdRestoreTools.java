@@ -38,7 +38,7 @@ public class EtcdRestoreTools {
     }
 
     private void upload(Stage stage, String architecture, boolean includeEtcdutl) throws IOException {
-        // SFTP 上传之前逐段创建/验证受管父目录，不能先写入可被普通账号置换的目录。
+        // SFTP 上传前准备受管目标目录，只检查工具目录自身。
         String prepare = directoryGuard(stage.directory, true);
         if (ssh.execute(stage.session, prepare, Duration.ofSeconds(60)).exitCode() != 0) {
             throw new IOException("受管恢复工具目录不安全");
@@ -61,13 +61,11 @@ public class EtcdRestoreTools {
 
     static String directoryGuard(String directory, boolean create) {
         return "set -e; umask 077; test \"$(/usr/bin/id -u)\" = 0; path="
-                + RuntimeEnvRenderer.shellQuote(directory) + "; current=; "
-                + "IFS=/ read -r -a parts <<< \"$path\"; for part in \"${parts[@]}\"; do "
-                + "[ -n \"$part\" ] || continue; current=\"$current/$part\"; "
-                + (create ? "if [ ! -e \"$current\" ] && [ ! -L \"$current\" ]; then mkdir -m 0700 -- \"$current\"; fi; " : "")
-                + "[ -d \"$current\" ] && [ ! -L \"$current\" ] "
-                + "&& [ \"$(stat -c %u -- \"$current\")\" = 0 ] || exit 73; "
-                + "mode=$(stat -c %a -- \"$current\"); (( (8#$mode & 0022) == 0 )) || exit 73; done";
+                + RuntimeEnvRenderer.shellQuote(directory) + "; "
+                + (create ? "mkdir -p -m 0700 -- \"$path\"; " : "")
+                + "[ -d \"$path\" ] && [ ! -L \"$path\" ] "
+                + "&& [ \"$(stat -c %u -- \"$path\")\" = 0 ] || exit 73; "
+                + "mode=$(stat -c %a -- \"$path\"); (( (8#$mode & 0022) == 0 )) || exit 73;";
     }
 
     public final class Stage implements AutoCloseable {

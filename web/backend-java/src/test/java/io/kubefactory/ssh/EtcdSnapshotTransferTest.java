@@ -178,7 +178,7 @@ class EtcdSnapshotTransferTest {
     }
 
     @Test
-    void isolatedBashRejectsUnsafeParentsTargetsStagesAndHardlinksWithoutOverwritingThem() throws Exception {
+    void isolatedBashAcceptsWritableParentsButRejectsUnsafeTargetsStagesAndHardlinks() throws Exception {
         Path root = fixture();
         String script = script(root, "1001");
         Path tools = root.resolve(TOOLS.substring(1));
@@ -192,9 +192,8 @@ class EtcdSnapshotTransferTest {
         assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT).code()).isEqualTo(73);
         assertThat(tools.resolve("snapshot.upload")).doesNotExist();
         Files.delete(stage);
-        Files.setPosixFilePermissions(tools.getParent(), PosixFilePermissions.fromString("rwxrwx---"));
-        assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT).code()).isEqualTo(73);
-        Files.setPosixFilePermissions(tools.getParent(), PosixFilePermissions.fromString("rwx------"));
+        Files.setAttribute(tools.getParent(), "unix:uid", 1002);
+        Files.setPosixFilePermissions(tools.getParent(), PosixFilePermissions.fromString("rwxrwxrwx"));
         assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT).code()).isZero();
         Path upload = tools.resolve("snapshot.upload");
         Files.writeString(upload, "private");
@@ -202,6 +201,22 @@ class EtcdSnapshotTransferTest {
         assertThat(bash(script + EtcdSnapshotTransfer.PLACE).code()).isEqualTo(73);
         assertThat(bash(script + EtcdSnapshotTransfer.CLEANUP).code()).isEqualTo(73);
         assertThat(upload).hasContent("private");
+    }
+
+    @Test
+    void isolatedBashAcceptsSymlinkedAncestorsButStillRequiresPrivateToolsDirectory() throws Exception {
+        Path root = fixture();
+        String script = script(root, "0");
+        Path tools = root.resolve(TOOLS.substring(1));
+        assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT + EtcdSnapshotTransfer.CLEANUP).code()).isZero();
+        Path parent = tools.getParent();
+        Path actual = parent.resolveSibling("etcd-restore-actual");
+        Files.move(parent, actual);
+        Files.createSymbolicLink(parent, actual);
+        assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT + EtcdSnapshotTransfer.CLEANUP).code()).isZero();
+        Files.setPosixFilePermissions(tools, PosixFilePermissions.fromString("rwxr-x---"));
+        assertThat(bash(script + EtcdSnapshotTransfer.PREPARE_ROOT).code()).isEqualTo(73);
+        assertThat(tools.resolve("snapshot.upload")).doesNotExist();
     }
 
     private Path fixture() throws Exception {

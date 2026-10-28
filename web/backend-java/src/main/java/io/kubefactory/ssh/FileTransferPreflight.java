@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 上传前检查目标父链、已有目标及分区容量；不创建目录或改写文件。 */
+/** 上传前检查目录类型、已有目标文件及分区容量；不创建目录或改写文件。 */
 final class FileTransferPreflight {
     private FileTransferPreflight() { }
 

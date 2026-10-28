@@ -10,25 +10,19 @@
 set -euo pipefail
 umask 077
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+# 只校验敏感目标目录本身，不检查父路径的属主、权限或符号链接。
 safe_dir() {
-    local path="$1" current='' part mode
-    local -a parts
+    local path="$1" mode
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "导入目录不安全"
-    IFS=/ read -r -a parts <<< "$path"
-    for part in "${parts[@]}"; do
-        [ -n "$part" ] || continue
-        [[ "$part" != . && "$part" != .. ]] || fail "导入路径越界"
-        current="$current/$part"
-        [ -d "$current" ] && [ ! -L "$current" ] && [ "$(stat -c %u -- "$current")" = 0 ] \
-            || fail "导入目录必须为 root 所有的真实目录"
-        mode=$(stat -c %a -- "$current")
-        if (( (8#${mode} & 0022) != 0 )); then
-            [ "$current" = /tmp ] && (( (8#${mode} & 01000) != 0 )) || fail "导入目录允许其他账号写入"
-        fi
-    done
+    case "$path/" in */./*|*/../*) fail "导入路径越界" ;; esac
+    [ -d "$path" ] && [ ! -L "$path" ] && [ "$(stat -c %u -- "$path")" = 0 ] \
+        || fail "导入目录必须为 root 所有的真实目录"
+    mode=$(stat -c %a -- "$path")
+    (( (8#${mode} & 0022) == 0 )) || fail "导入目录允许其他账号写入"
 }
 safe_file() {
-    safe_dir "$(dirname -- "$1")"
+    [[ "$1" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "导入文件路径不安全"
+    case "$1/" in */./*|*/../*) fail "导入文件路径越界" ;; esac
     [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u -- "$1")" = 0 ] || fail "导入文件不安全"
     local mode
     mode=$(stat -c %a -- "$1")
@@ -94,7 +88,6 @@ if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
     [[ "$login_uid" =~ ^(0|[1-9][0-9]{0,9})$ ]] && [ "$login_uid" -le 4294967294 ] || fail "登录 UID 无效"
     transfer="${root}/tmp/$product-etcd-import-$KF_IMPORT_JOB_ID-$KF_IMPORT_TOKEN"
     if [ -e "$transfer" ] || [ -L "$transfer" ]; then
-        safe_dir "${root}/tmp"
         [ -d "$transfer" ] && [ ! -L "$transfer" ] \
             && [ "$(stat -c %u -- "$transfer")" = "$login_uid" ] \
             && [ "$(stat -c %a -- "$transfer")" = 700 ] || fail "私有传输目录属主或权限异常"

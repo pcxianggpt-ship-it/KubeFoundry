@@ -244,7 +244,7 @@ if restore; then exit 1; fi
 unchanged
 export KF_RESTORE_BACKUP_ID="$current_id"
 
-for home_mode in 0700 0755; do
+for home_mode in 0700 0755 0775 0777; do
     fixture "login_home_$home_mode" home/app1/k8s_install
     chown 1000 "$KF_SYSTEM_ROOT/home/app1"
     chmod "$home_mode" "$KF_SYSTEM_ROOT/home/app1"
@@ -269,22 +269,20 @@ if KF_TEST_ETCD_FAIL=1 restore; then exit 1; fi
 grep -Fxq original-data "$KF_RESTORE_ETCD_DATA_DIR/original"
 [ "$(cat "$KF_SYSTEM_ROOT/var/backups/kubefactory/restore/job-101/recovery")" = rolled_back ]
 
-fixture untrusted_home home/app1/k8s_install
+fixture other_owned_home home/app1/k8s_install
 chown 1000 "$KF_SYSTEM_ROOT/home/app1"
-# root 登录或缺失已验证 UID 时，不采信 SUDO_UID 或目录属主。
-if KF_RESTORE_ACTION=preflight restore; then exit 1; fi
+# 父路径不再绑定 SSH 登录 UID，也不根据 SUDO_UID 推断目录信任。
+KF_RESTORE_ACTION=preflight restore
 unchanged
-if (unset KF_SSH_LOGIN_UID; SUDO_UID=1000 KF_RESTORE_ACTION=preflight restore); then exit 1; fi
+(unset KF_SSH_LOGIN_UID; SUDO_UID=1000 KF_RESTORE_ACTION=preflight restore)
 unchanged
 export KF_SSH_LOGIN_UID=1000
 chown 1001 "$KF_SYSTEM_ROOT/home/app1"
-if restore; then exit 1; fi
+KF_RESTORE_ACTION=preflight restore
 unchanged
-chown 1000 "$KF_SYSTEM_ROOT/home/app1"
-chmod 0770 "$KF_SYSTEM_ROOT/home/app1"
-if restore; then exit 1; fi
+chmod 0777 "$KF_SYSTEM_ROOT/home/app1"
+KF_RESTORE_ACTION=preflight restore
 unchanged
-chmod 0700 "$KF_SYSTEM_ROOT/home/app1"
 if KF_SSH_LOGIN_UID=bad restore; then exit 1; fi
 unchanged
 
@@ -299,6 +297,10 @@ if restore; then exit 1; fi
 unchanged
 chown 0 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
 chown 1000 "$KF_SYSTEM_ROOT/etc/kubernetes/pki/etcd"
+KF_RESTORE_ACTION=preflight restore
+unchanged
+# 证书自身仍要求 root 所有。
+chown 1000 "$KF_SYSTEM_ROOT/etc/kubernetes/pki/etcd/ca.crt"
 if restore; then exit 1; fi
 unchanged
 
@@ -310,24 +312,27 @@ unchanged
 
 fixture login_system_work_root var/work/k8s
 chown 1000 "$KF_SYSTEM_ROOT/var/work"
+chmod 0777 "$KF_SYSTEM_ROOT/var/work"
 export KF_SSH_LOGIN_UID=1000
-if restore; then exit 1; fi
+KF_RESTORE_ACTION=preflight restore
 unchanged
 
 fixture login_path_scope home/app1/k8s_install
 chown 1000 "$KF_SYSTEM_ROOT/home/app1"
 export KF_SSH_LOGIN_UID=1000
 mkdir "$KF_RESTORE_WORK_DIR-other"
-if KF_RESTORE_WORK_DIR="$KF_RESTORE_WORK_DIR-other" restore; then exit 1; fi
+KF_RESTORE_WORK_DIR="$KF_RESTORE_WORK_DIR-other" KF_RESTORE_ACTION=preflight restore
 unchanged
 if KF_RESTORE_WORK_DIR="$KF_RESTORE_WORK_DIR/../k8s_install" restore; then exit 1; fi
 unchanged
 mv "$KF_RESTORE_WORK_DIR" "$KF_RESTORE_WORK_DIR-real"
 ln -s "$KF_RESTORE_WORK_DIR-real" "$KF_RESTORE_WORK_DIR"
-if restore; then exit 1; fi
+KF_RESTORE_ACTION=preflight restore
 unchanged
+restore
+KF_RESTORE_ACTION=verify restore
 
-# 自定义数据目录不在原工作目录内时，继续接受完整 root 父链。
+# 自定义数据目录不在原工作目录内时，同样不检查父路径属主和写权限。
 fixture root_external_data data/k8s
 mkdir -p "$KF_SYSTEM_ROOT/custom"
 mv "$KF_RESTORE_ETCD_DATA_DIR" "$KF_SYSTEM_ROOT/custom/etcd_root"
@@ -336,9 +341,12 @@ export KF_RESTORE_ETCD_DATA_DIR="$KF_SYSTEM_ROOT/custom/etcd_root"
 KF_RESTORE_ACTION=preflight restore
 unchanged
 chown 1000 "$KF_SYSTEM_ROOT/custom"
-export KF_SSH_LOGIN_UID=1000
-if restore; then exit 1; fi
+chmod 0777 "$KF_SYSTEM_ROOT/custom"
+export KF_SSH_LOGIN_UID=0
+KF_RESTORE_ACTION=preflight restore
 unchanged
+restore
+KF_RESTORE_ACTION=verify restore
 
 fixture traversal
 if KF_RESTORE_BACKUP_ID=../../outside.db restore; then exit 1; fi

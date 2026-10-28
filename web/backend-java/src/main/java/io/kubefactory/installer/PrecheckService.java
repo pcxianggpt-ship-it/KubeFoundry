@@ -9,7 +9,6 @@ import io.kubefactory.job.EventService;
 import io.kubefactory.job.Job;
 import io.kubefactory.job.JobRepository;
 import io.kubefactory.job.JobService;
-import io.kubefactory.ssh.RemoteFilePolicy;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -135,9 +134,8 @@ public class PrecheckService {
     }
 
     private JobService.NodeOutcome runPrecheck(long jobId, Cluster cluster, Node node) {
-        String pathCheck = RemoteFilePolicy.precheckCommand(settings.runtimeSettings(cluster, node).k8sHome());
         RemoteStepRunner.CommandOutcome command = runner.runCommandCapture(
-                jobId, cluster, node, "web-precheck-node-env", CHECK_COMMAND + pathCheck, Duration.ofSeconds(60));
+                jobId, cluster, node, "web-precheck-node-env", CHECK_COMMAND, Duration.ofSeconds(60));
         Job job = jobs.findById(jobId).orElseThrow();
         if (command.exitCode() != 0) {
             String detail = command.stderr().isBlank() ? command.stdout() : command.stderr();
@@ -198,10 +196,6 @@ public class PrecheckService {
                         : "未获得已验证的 root 执行权限",
                 "登录 UID=" + values.getOrDefault("LOGIN_USER", "unknown") + "; 执行 UID="
                         + values.getOrDefault("USER", "unknown") + "; 方式=" + mode));
-        boolean safePath = "pass".equals(values.get("WORK_PATH"));
-        checks.add(new PrecheckCheck("work_path", "安装工作目录", "error", safePath ? "pass" : "fail",
-                safePath ? "工作目录父路径检查通过" : "工作目录父路径检查未通过",
-                values.getOrDefault("WORK_PATH_DETAIL", safePath ? "" : "未获得路径检查结果")));
         checks.add(new PrecheckCheck("os", "操作系统版本", "info", "pass",
                 (os.type() + " " + os.version()).trim(), values.getOrDefault("OS", "")));
         String arch = normalizeArch(values.get("ARCH"));

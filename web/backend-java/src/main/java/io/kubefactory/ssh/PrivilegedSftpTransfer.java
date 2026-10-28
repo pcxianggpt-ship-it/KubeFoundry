@@ -171,7 +171,7 @@ final class PrivilegedSftpTransfer {
     }
 
     private Stage stage(SshSession session) throws IOException {
-        String command = "umask 077; [ -d /tmp ] && [ ! -L /tmp ] || exit 73; "
+        String command = "umask 077; "
                 + "stage=$(mktemp -d -- /tmp/kubefactory-transfer.XXXXXXXXXX) || exit 73; "
                 + "chmod 0700 -- \"$stage\"; printf '%s\\n' \"$stage\"";
         SshCommandResult result = ssh.executeAsLogin(session, command, TIMEOUT);

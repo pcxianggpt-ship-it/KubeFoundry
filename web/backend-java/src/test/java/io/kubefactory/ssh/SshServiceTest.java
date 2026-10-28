@@ -206,7 +206,7 @@ class SshServiceTest {
     }
 
     @Test
-    void rejectsParentRemoteSymlinkForSingleFileUpload() throws Exception {
+    void uploadsAndDownloadsThroughSymlinkedParentDirectories() throws Exception {
         Path local = Files.writeString(
                 temporaryDirectory.resolve("parent-symlink-source.txt"),
                 "replacement",
@@ -216,13 +216,13 @@ class SshServiceTest {
         createSymbolicLinkOrSkip(remoteParent.resolve("redirect"), Path.of("../outside-upload"));
 
         try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
-            assertThatThrownBy(() -> service.upload(
-                    session, local, "/safe-upload/redirect/payload.txt"))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("远端目录");
+            service.upload(session, local, "/safe-upload/redirect/payload.txt");
+            Path downloaded = temporaryDirectory.resolve("downloaded-through-link.txt");
+            service.download(session, "/safe-upload/redirect/payload.txt", downloaded);
+            assertThat(downloaded).hasContent("replacement");
         }
 
-        assertThat(outside.resolve("payload.txt")).doesNotExist();
+        assertThat(outside.resolve("payload.txt")).hasContent("replacement");
     }
 
     @Test
@@ -296,7 +296,7 @@ class SshServiceTest {
     }
 
     @Test
-    void rejectsRemoteDirectorySymlinksWithoutWritingOutsideTheUploadTree() throws Exception {
+    void uploadsDirectoryContentsThroughRemoteDirectorySymlinks() throws Exception {
         Path local = Files.createDirectory(temporaryDirectory.resolve("safe-payload"));
         Files.createDirectories(local.resolve("nested"));
         Files.writeString(local.resolve("nested/payload.txt"), "payload", StandardCharsets.UTF_8);
@@ -309,12 +309,10 @@ class SshServiceTest {
         }
 
         try (SshSession session = clients.connectWithPassword(spec(), "secret".toCharArray())) {
-            assertThatThrownBy(() -> service.uploadDirectory(session, local, "/safe/runtime"))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("远端目录");
+            service.uploadDirectory(session, local, "/safe/runtime");
         }
 
-        assertThat(outside.resolve("payload.txt")).doesNotExist();
+        assertThat(outside.resolve("payload.txt")).hasContent("payload");
     }
 
     @Test
