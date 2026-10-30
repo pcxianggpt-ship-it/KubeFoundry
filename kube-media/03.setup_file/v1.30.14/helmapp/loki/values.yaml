@@ -1,6 +1,6 @@
 sidecar:
   image:
-    repository: registry:5000/kiwigrid/k8s-sidecar #镜像地址
+    repository: registry:5000/ghcr.io/kiwigrid/k8s-sidecar #镜像地址
     tag: 1.24.3
 global:
   image:
