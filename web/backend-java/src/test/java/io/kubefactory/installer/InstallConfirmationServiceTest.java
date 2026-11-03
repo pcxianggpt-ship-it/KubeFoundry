@@ -72,4 +72,22 @@ class InstallConfirmationServiceTest {
         assertThatThrownBy(() -> service.start(2, confirmation.getId())).hasMessageContaining("不属于当前集群");
         verifyNoInteractions(installs);
     }
+
+    @Test void forwardsSelectionAndKeepsTheFirstAcceptedJobOnRetry() {
+        InstallPlan plan = new InstallPlanFactory(java.nio.file.Path.of("D:/repo")).create();
+        when(previews.context(1)).thenReturn(new InstallPreviewService.Context(context.cluster(), null, plan, "a".repeat(64)));
+        List<String> selected = List.of("16-install-containerd");
+        when(installs.start(1, selected)).thenReturn(99L);
+
+        assertThat(service.start(1, confirmation.getId(), selected)).isEqualTo(99);
+        assertThat(service.start(1, confirmation.getId(), List.of("10-setup-yum-source"))).isEqualTo(99);
+        verify(installs, times(1)).start(1, selected);
+        verifyNoMoreInteractions(installs);
+    }
+
+    @Test void invalidSelectionsCannotStartAnInstallation() {
+        assertThatThrownBy(() -> service.start(1, confirmation.getId(), List.of())).hasMessageContaining("至少选择");
+        assertThatThrownBy(() -> service.start(1, confirmation.getId(), List.of("unknown"))).hasMessageContaining("未知安装步骤");
+        verifyNoInteractions(installs);
+    }
 }

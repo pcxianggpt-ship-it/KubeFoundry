@@ -28,7 +28,8 @@ public record InstallationSnapshotPayload(
         String componentPlanVersion,
         Map<String, String> mediaChecksums,
         ClusterTarget clusterConfiguration,
-        Map<Long, RuntimeConfiguration> runtimeSettings) {
+        Map<Long, RuntimeConfiguration> runtimeSettings,
+        List<String> selectedSteps) {
 
     public static final String COMPONENT_PLAN_VERSION = "v0.3.2";
 
@@ -42,6 +43,7 @@ public record InstallationSnapshotPayload(
         componentPlanVersion = nonBlank(valueOrDefault(componentPlanVersion, COMPONENT_PLAN_VERSION), "组件计划版本");
         mediaChecksums = normalizeChecksums(mediaChecksums);
         runtimeSettings = runtimeSettings == null ? Map.of() : Map.copyOf(new TreeMap<>(runtimeSettings));
+        selectedSteps = selectedSteps == null ? List.of() : List.copyOf(selectedSteps);
     }
 
     /** Compatibility constructor for historical snapshots, which are intentionally not resumable. */
@@ -58,7 +60,7 @@ public record InstallationSnapshotPayload(
             Map<String, String> mediaChecksums) {
         this(clusterId, clusterName, kubernetesVersion, kubernetesWorkDir, imageRegistryType,
                 nodes, componentConfigurationVersion, componentGroups, componentPlanVersion,
-                mediaChecksums, null, Map.of());
+                mediaChecksums, null, Map.of(), List.of());
     }
 
     public static InstallationSnapshotPayload capture(Cluster cluster, List<Node> configuredNodes) {
@@ -90,14 +92,21 @@ public record InstallationSnapshotPayload(
                 COMPONENT_PLAN_VERSION,
                 mediaChecksums,
                 ClusterTarget.from(cluster),
-                Map.of());
+                Map.of(), List.of());
     }
 
     public InstallationSnapshotPayload withRuntimeSettings(Map<Long, RuntimeConfiguration> values) {
         return new InstallationSnapshotPayload(
                 clusterId, clusterName, kubernetesVersion, kubernetesWorkDir, imageRegistryType,
                 nodes, componentConfigurationVersion, componentGroups, componentPlanVersion,
-                mediaChecksums, clusterConfiguration, values);
+                mediaChecksums, clusterConfiguration, values, selectedSteps);
+    }
+
+    public InstallationSnapshotPayload withSelectedSteps(List<String> values) {
+        return new InstallationSnapshotPayload(
+                clusterId, clusterName, kubernetesVersion, kubernetesWorkDir, imageRegistryType,
+                nodes, componentConfigurationVersion, componentGroups, componentPlanVersion,
+                mediaChecksums, clusterConfiguration, runtimeSettings, values);
     }
 
     public record ClusterTarget(

@@ -7,6 +7,29 @@ import { groupDeploymentUnits } from './deploymentUnits';
 import { executionStatusTone } from './jobStatus';
 
 describe('安装任务界面', () => {
+  it('安装计划一级菜单不提供复选框，子步骤保留左侧图标和行尾多选控件', async () => {
+    const wrapper = mount(DeploymentUnitList, { props: {
+      selectable: false, checkable: true, checkedKeys: ['first', 'second'],
+      units: groupDeploymentUnits([
+        { key: 'first', stage_key: 'k8s', stage_name: '部署 Kubernetes', name: '下载镜像' },
+        { key: 'second', stage_key: 'k8s', stage_name: '部署 Kubernetes', name: '初始化控制平面' }
+      ])
+    } });
+    expect(wrapper.find('.deployment-unit-toggle input').exists()).toBe(false);
+    expect(wrapper.find('[data-testid^="check-unit-"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="deployment-unit-k8s"]').trigger('click');
+    for (const row of wrapper.findAll('.job-stage-plan-item')) {
+      expect(row.element.firstElementChild.classList.contains('step-status-icon')).toBe(true);
+      expect(row.element.lastElementChild.querySelector('input[type="checkbox"]')).not.toBeNull();
+    }
+    await wrapper.get('[data-testid="check-step-first"] input').setValue(false);
+    expect(wrapper.emitted('update:checkedKeys')).toEqual([[['second']]]);
+    await wrapper.setProps({ checkedKeys: ['second'], disabled: true });
+    expect(wrapper.get('.job-stage-plan-actions').text()).toContain('本次跳过');
+    expect(wrapper.get('[data-testid="check-step-first"] input').element.disabled).toBe(true);
+    expect(wrapper.get('[data-testid="deployment-unit-k8s"]').attributes('aria-expanded')).toBe('true');
+  });
+
   it('父步骤显示数字圆标，子任务保留状态图标与选择行为', async () => {
     const wrapper = mount(DeploymentUnitList, { props: { selectedId: 2, units: groupDeploymentUnits([
       { id: 1, stage_key: 'k8s', stage_name: '部署 Kubernetes', name: '下载镜像', status: 'success' },

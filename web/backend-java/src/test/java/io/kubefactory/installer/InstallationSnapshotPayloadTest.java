@@ -57,6 +57,25 @@ class InstallationSnapshotPayloadTest {
     }
 
     @Test
+    void readsHistoricalSnapshotsWithoutSelectionAndPreservesNewSelections() throws Exception {
+        Cluster cluster = new Cluster("selected-snapshot");
+        ReflectionTestUtils.setField(cluster, "id", 7L);
+        Node node = new Node(cluster);
+        ReflectionTestUtils.setField(node, "id", 9L);
+        node.update("cp-1", "10.0.0.10", "", "control_plane", "root", 22);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var payload = InstallationSnapshotPayload.capture(cluster, List.of(node))
+                .withSelectedSteps(List.of("16-install-containerd"));
+        var restored = mapper.readValue(mapper.writeValueAsString(payload), InstallationSnapshotPayload.class);
+        assertThat(restored.selectedSteps()).containsExactly("16-install-containerd");
+        assertThat(restored.withRuntimeSettings(Map.of()).selectedSteps()).isEqualTo(restored.selectedSteps());
+
+        com.fasterxml.jackson.databind.node.ObjectNode historical = mapper.valueToTree(payload);
+        historical.remove("selectedSteps");
+        assertThat(mapper.treeToValue(historical, InstallationSnapshotPayload.class).selectedSteps()).isEmpty();
+    }
+
+    @Test
     void rejectsSensitiveComponentConfigurationBeforeSnapshotSerialization() {
         assertThatThrownBy(() -> new InstallationSnapshotPayload.ComponentGroup(
                 "kubemate", true, Map.of("api_token", "must-not-persist")))

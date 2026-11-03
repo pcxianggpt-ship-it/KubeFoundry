@@ -65,14 +65,10 @@ public class InstallService {
     }
 
     public long start(long clusterId) {
-        return start(clusterId, List.of());
+        return start(clusterId, null);
     }
 
-    /** Client step selection is retained only to return a stable validation error for legacy callers. */
     public long start(long clusterId, List<String> selectedSteps) {
-        if (selectedSteps != null && !selectedSteps.isEmpty()) {
-            throw new IllegalArgumentException("安装步骤由服务端计划决定，不能由客户端选择");
-        }
         Cluster cluster = clusters.findById(clusterId)
                 .orElseThrow(() -> ResourceNotFoundException.cluster(clusterId));
         List<Node> configuredNodes = InstallationNodes.normalize(
@@ -91,10 +87,12 @@ public class InstallService {
                     : assembler.forNewCluster(plannedSnapshot);
             plan = media == null ? generatedPlan : media.verifyAndChecksum(generatedPlan);
         }
+        InstallPlan executionPlan = plan.select(selectedSteps);
+        List<String> frozenSteps = executionPlan.steps().stream().map(InstallStep::key).toList();
         List<JobService.StepDefinition> definitions = new ArrayList<>();
         InstallStepMetadata.Tracker metadata = InstallStepMetadata.tracker();
-        for (int index = 0; index < plan.steps().size(); index++) {
-            InstallStep step = plan.steps().get(index);
+        for (int index = 0; index < executionPlan.steps().size(); index++) {
+            InstallStep step = executionPlan.steps().get(index);
             List<Node> targets = plans.resolveTargets(step, cluster, configuredNodes);
             if (readiness == null && targets.isEmpty() && List.of("primary_control_plane", "registry", "nfs_server")
                     .contains(step.targetScope())) {
@@ -128,7 +126,10 @@ public class InstallService {
             admittedCluster.markInstallationStarted();
             clusters.save(admittedCluster);
             long jobId = jobService.submit(new JobService.JobDefinition(clusterId, "install", definitions));
-            if (media == null) {
+            if (selectedSteps != null) {
+                snapshots.capture(jobId, admittedCluster, configuredNodes,
+                        media == null ? java.util.Map.of() : media.checksums(plan), frozenSteps);
+            } else if (media == null) {
                 snapshots.capture(jobId, admittedCluster, configuredNodes);
             } else {
                 snapshots.capture(jobId, admittedCluster, configuredNodes, media.checksums(plan));

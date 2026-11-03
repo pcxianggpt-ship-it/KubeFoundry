@@ -85,7 +85,7 @@ class InstallServiceTest {
 
     @Test
     void mapsPlanToExistingJobServiceWithPerStepConcurrency() {
-        long jobId = installService().start(1L, List.of());
+        long jobId = installService().start(1L);
 
         assertThat(jobId).isEqualTo(99L);
         assertThat(cluster.isInstallationLocked()).isTrue();
@@ -107,6 +107,26 @@ class InstallServiceTest {
         assertThat(definition.steps().get(14).maxWorkers()).isEqualTo(1);
         verify(snapshots).capture(eq(99L), eq(cluster), argThat(captured -> captured.stream()
                 .map(Node::getId).toList().equals(List.of(1L, 2L, 3L))));
+    }
+
+    @Test
+    void submitsOnlySelectedStepsAndFreezesTheirServerOrder() {
+        installService().start(1L, List.of("16-install-containerd", "10-setup-yum-source"));
+
+        ArgumentCaptor<JobService.JobDefinition> captor = ArgumentCaptor.forClass(JobService.JobDefinition.class);
+        verify(jobService).submit(captor.capture());
+        assertThat(captor.getValue().steps()).extracting(JobService.StepDefinition::stepKey)
+                .containsExactly("10-setup-yum-source", "16-install-containerd");
+        verify(snapshots).capture(eq(99L), eq(cluster), any(), eq(java.util.Map.of()),
+                eq(List.of("10-setup-yum-source", "16-install-containerd")));
+    }
+
+    @Test
+    void emptyOrUnknownSelectionsNeverSubmitAJob() {
+        assertThatThrownBy(() -> installService().start(1L, List.of())).hasMessageContaining("至少选择");
+        assertThatThrownBy(() -> installService().start(1L, List.of("unknown"))).hasMessageContaining("未知安装步骤");
+        org.mockito.Mockito.verifyNoInteractions(jobService, snapshots);
+        assertThat(cluster.isInstallationLocked()).isFalse();
     }
 
     @Test

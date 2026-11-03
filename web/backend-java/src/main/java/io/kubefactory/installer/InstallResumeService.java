@@ -98,6 +98,9 @@ public class InstallResumeService {
             generated = new InstallPlan(guarded);
         }
         InstallPlan plan = media.applySnapshotChecksums(generated, snapshot);
+        if ("install".equals(source.getType()) && !snapshot.selectedSteps().isEmpty()) {
+            plan = plan.select(snapshot.selectedSteps());
+        }
         List<JobService.StepDefinition> definitions = definitions(
                 cluster, configuredNodes, snapshot, plan,
                 ComponentInstallationStateService.JOB_TYPE.equals(source.getType()));

@@ -59,6 +59,7 @@ public class InstallPreviewService {
             }
             // 来源快照已有介质摘要时也以当前计划重新核对，避免重复字段改变摘要。
             tree.remove("mediaChecksums");
+            tree.remove("selectedSteps");
             Map<String, String> resources = new TreeMap<>(media.checksums(plan));
             if (!payload.mediaChecksums().isEmpty() && !payload.mediaChecksums().equals(resources)) {
                 throw stale("实际受理的组件介质与确认内容不一致");

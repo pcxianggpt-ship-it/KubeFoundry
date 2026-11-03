@@ -45,6 +45,10 @@ public class InstallConfirmationService {
     }
 
     public long start(long clusterId, String confirmationId) {
+        return start(clusterId, confirmationId, null);
+    }
+
+    public long start(long clusterId, String confirmationId, List<String> selectedSteps) {
         return admission.submitIdempotent(clusterId,
                 () -> { Long accepted = require(clusterId, confirmationId).getJobId(); return accepted == null ? 0L : accepted; },
                 () -> {
@@ -57,7 +61,8 @@ public class InstallConfirmationService {
                     if (precheck != confirmation.getPrecheckJobId() || !context.fingerprint().equals(confirmation.getFingerprint())) {
                         throw InstallPreviewService.stale("安装配置或介质已变化，请重新预检查并确认");
                     }
-                    long jobId = installs.start(clusterId);
+                    context.plan().select(selectedSteps);
+                    long jobId = selectedSteps == null ? installs.start(clusterId) : installs.start(clusterId, selectedSteps);
                     // 安装计划在内部再次生成；事务提交前核对最终冻结的快照，失败则任务不会调度。
                     if (!confirmation.getFingerprint().equals(previews.fingerprint(snapshots.payloadForJob(jobId), context.plan()))) {
                         throw InstallPreviewService.stale("安装受理期间配置发生变化，请重新预检查并确认");

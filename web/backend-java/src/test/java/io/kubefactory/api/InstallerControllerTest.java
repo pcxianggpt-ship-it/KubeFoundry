@@ -23,7 +23,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import java.util.concurrent.TimeUnit;
 
-import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
@@ -168,6 +167,19 @@ class InstallerControllerTest {
     }
 
     @Test
+    void forwardsSelectedStepsTogetherWithTheConfirmation() {
+        var confirmations = org.mockito.Mockito.mock(io.kubefactory.installer.InstallConfirmationService.class);
+        var controller = new InstallerController(null, null, null, null, confirmations);
+        var selected = java.util.List.of("16-install-containerd");
+        when(confirmations.start(7L, "confirmation-id", selected)).thenReturn(99L);
+
+        var response = controller.install(7L, new InstallerController.InstallRequest(selected, "confirmation-id"));
+
+        org.assertj.core.api.Assertions.assertThat(response.getBody().jobId()).isEqualTo(99L);
+        org.mockito.Mockito.verify(confirmations).start(7L, "confirmation-id", selected);
+    }
+
+    @Test
     void reportsUnknownStepUnknownClusterAndActiveJobWithStableErrorCodes() throws Exception {
         mvc.perform(post("/api/clusters/999999/install")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -178,9 +190,8 @@ class InstallerControllerTest {
         mvc.perform(post("/api/clusters/{id}/install", cluster.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"steps\":[\"does-not-exist\"]}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.message").value(containsString("服务端计划决定")));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSTALL_CONFIRMATION_STALE"));
 
         Job active = new Job(cluster, "install");
         active.markRunning();

@@ -13,7 +13,8 @@
         <span class="deployment-unit-index" aria-hidden="true">{{ index + 1 }}</span>
         <span class="deployment-unit-copy">
           <strong :title="unit.name">{{ unit.name }}</strong>
-          <small v-if="unit.summary.description">{{ unit.summary.description }}</small>
+          <small v-if="checkable">已选 {{ unit.steps.filter(step => checkedKeys.includes(step.key)).length }} / {{ unit.steps.length }} 个步骤</small>
+          <small v-else-if="unit.summary.description">{{ unit.summary.description }}</small>
           <small v-else-if="unit.summary.status === 'planned'">{{ unit.summary.total }} 个步骤</small>
           <small v-else>{{ unit.summary.completed }} / {{ unit.summary.total }} 步骤</small>
         </span>
@@ -44,9 +45,20 @@
             <span class="job-stage-copy"><strong>{{ step.name }}</strong></span>
             <span class="job-stage-status" :class="`execution-tone--${executionStatusTone(step.status, step.status_reason)}`">{{ step.status_label || stepLabel(step) }}</span>
           </button>
-          <div v-else class="job-stage-plan-item">
+          <div v-else class="job-stage-plan-item" :class="{ 'job-stage-plan-item--checkable': checkable }">
             <StepStatusIcon />
             <span class="job-stage-copy"><strong>{{ step.name }}</strong><small>{{ targetScopeLabel(step.target_scope) }}</small></span>
+            <span v-if="checkable" class="job-stage-plan-actions">
+              <span v-if="!checkedKeys.includes(step.key)" class="job-stage-status">本次跳过</span>
+              <el-checkbox
+                class="job-stage-plan-checkbox"
+                :data-testid="`check-step-${step.key}`"
+                :model-value="checkedKeys.includes(step.key)"
+                :disabled="disabled"
+                :aria-label="`执行${step.name}`"
+                @change="checked => checkSteps([step.key], checked)"
+              />
+            </span>
           </div>
         </li>
       </ol>
@@ -56,6 +68,7 @@
 
 <script setup>
 import { ref, watch } from 'vue';
+import { ElCheckbox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import { executionStatusTone, stepStatusLabel } from './jobStatus';
 import StepStatusIcon from './StepStatusIcon.vue';
@@ -64,9 +77,18 @@ const props = defineProps({
   units: { type: Array, default: () => [] },
   selectedId: { type: [String, Number], default: '' },
   selectable: { type: Boolean, default: true },
+  checkable: { type: Boolean, default: false },
+  checkedKeys: { type: Array, default: () => [] },
+  disabled: { type: Boolean, default: false },
   ariaLabel: { type: String, default: '部署单元' }
 });
-defineEmits(['select']);
+const emit = defineEmits(['select', 'update:checkedKeys']);
+
+function checkSteps(keys, checked) {
+  const next = new Set(props.checkedKeys);
+  keys.forEach(key => checked ? next.add(key) : next.delete(key));
+  emit('update:checkedKeys', props.units.flatMap(unit => unit.steps).map(step => step.key).filter(key => next.has(key)));
+}
 
 const expandedKey = ref('');
 let initialized = false;
@@ -103,3 +125,11 @@ function targetScopeLabel(scope) {
   })[scope] || '按计划执行';
 }
 </script>
+
+<style scoped>
+.job-stage-plan-item.job-stage-plan-item--checkable { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.job-stage-plan-actions { display: flex; align-items: center; justify-self: end; gap: 12px; }
+.job-stage-plan-checkbox { justify-content: center; width: 32px; height: 32px; margin: 0; }
+.job-stage-plan-checkbox :deep(.el-checkbox__inner) { width: 20px; height: 20px; border-radius: 50%; }
+.job-stage-plan-checkbox :deep(.el-checkbox__inner::after) { left: 7px; top: 4px; }
+</style>

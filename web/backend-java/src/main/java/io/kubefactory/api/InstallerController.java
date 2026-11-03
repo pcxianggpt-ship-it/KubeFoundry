@@ -83,11 +83,9 @@ public class InstallerController {
     @PostMapping("/clusters/{clusterId}/install")
     public ResponseEntity<JobAccepted> install(
             @PathVariable long clusterId, @RequestBody(required = false) InstallRequest request) {
-        if (request != null && request.steps() != null && !request.steps().isEmpty()) {
-            throw new IllegalArgumentException("安装步骤由服务端计划决定，不能由客户端选择");
-        }
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new JobAccepted(confirmations.start(clusterId, request == null ? null : request.confirmationId()), "pending"));
+                .body(new JobAccepted(confirmations.start(clusterId, request == null ? null : request.confirmationId(),
+                        request == null ? null : request.steps()), "pending"));
     }
 
     @GetMapping("/clusters/{clusterId}/install-preview")

@@ -38,12 +38,13 @@ class InstallPreviewServiceTest {
         InstallPlan plan = new InstallPlan(List.of());
         when(media.checksums(plan)).thenReturn(Map.of("component", "a".repeat(64)));
         String first = service.fingerprint(payload, plan);
+        assertThat(service.fingerprint(payload.withSelectedSteps(List.of("16-install-containerd")), plan)).isEqualTo(first);
         cluster.updateInstallationConfiguration("/home/app1/k8s_install", null);
         assertThat(service.fingerprint(InstallationSnapshotPayload.capture(cluster, List.of(node)), plan)).isNotEqualTo(first);
         var otherMedia = new InstallationSnapshotPayload(payload.clusterId(), payload.clusterName(), payload.kubernetesVersion(),
                 payload.kubernetesWorkDir(), payload.imageRegistryType(), payload.nodes(), payload.componentConfigurationVersion(),
                 payload.componentGroups(), payload.componentPlanVersion(), Map.of("component", "b".repeat(64)),
-                payload.clusterConfiguration(), payload.runtimeSettings());
+                payload.clusterConfiguration(), payload.runtimeSettings(), payload.selectedSteps());
         assertThatThrownBy(() -> service.fingerprint(otherMedia, plan)).hasMessageContaining("介质与确认内容不一致");
     }
 }

@@ -57,10 +57,16 @@ public class InstallationSnapshotService {
 
     @Transactional
     public void capture(long jobId, Cluster cluster, List<Node> nodes, java.util.Map<String, String> mediaChecksums) {
+        capture(jobId, cluster, nodes, mediaChecksums, List.of());
+    }
+
+    @Transactional
+    public void capture(long jobId, Cluster cluster, List<Node> nodes,
+            Map<String, String> mediaChecksums, List<String> selectedSteps) {
         InstallationSnapshotPayload payload = withRuntimeSettings(
                 InstallationSnapshotPayload.capture(
                         cluster, nodes, componentGroups(cluster.getId()), mediaChecksums),
-                cluster, nodes);
+                cluster, nodes).withSelectedSteps(selectedSteps);
         savePayload(jobId, cluster, payload);
     }
 
@@ -76,7 +82,7 @@ public class InstallationSnapshotService {
                 frozen.clusterId(), frozen.clusterName(), frozen.kubernetesVersion(), frozen.kubernetesWorkDir(),
                 frozen.imageRegistryType(), frozen.nodes(), frozen.componentConfigurationVersion(),
                 frozen.componentGroups(), frozen.componentPlanVersion(), mediaChecksums,
-                frozen.clusterConfiguration(), frozen.runtimeSettings());
+                frozen.clusterConfiguration(), frozen.runtimeSettings(), frozen.selectedSteps());
         savePayload(jobId, cluster, payload);
     }
 
@@ -201,7 +207,7 @@ public class InstallationSnapshotService {
                 installPayload.componentPlanVersion(),
                 mediaChecksums,
                 installPayload.clusterConfiguration(),
-                installPayload.runtimeSettings());
+                installPayload.runtimeSettings(), installPayload.selectedSteps());
         return new LatestInstallContext(payload, snapshot.getJob().getId(), snapshot.getJob().getStatus());
     }
 

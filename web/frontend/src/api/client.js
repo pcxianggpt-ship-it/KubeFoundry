@@ -151,10 +151,10 @@ export function getInstallPreview(clusterId) {
   return request(`/api/clusters/${clusterId}/install-preview`);
 }
 
-export function startInstall(clusterId, confirmationId) {
+export function startInstall(clusterId, confirmationId, steps) {
   return request(`/api/clusters/${clusterId}/install`, {
     method: 'POST',
-    body: JSON.stringify({ confirmation_id: confirmationId })
+    body: JSON.stringify({ confirmation_id: confirmationId, steps })
   });
 }
 

@@ -252,7 +252,9 @@ describe('安装流程', () => {
     await flushPromises();
     document.querySelector('[data-testid="submit-install-confirmation"]').click();
     await flushPromises();
-    expect(startInstall).toHaveBeenCalledWith('42', '0a58d402-2c2c-4dfb-9eb8-0f62d0242401');
+    expect(startInstall).toHaveBeenCalledWith('42', '0a58d402-2c2c-4dfb-9eb8-0f62d0242401', [
+      '10-setup-yum-source', '32-configure-nfs-exports', '32-install-nfs', '32-mount-nfs-workers'
+    ]);
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/jobs/99');
   });
 
@@ -266,6 +268,64 @@ describe('安装流程', () => {
     expect(wrapper.text()).toContain('介质版本无法确认');
     expect(wrapper.find('[data-testid="start-install"]').exists()).toBe(false);
     expect(startInstall).not.toHaveBeenCalled();
+  });
+
+  it('默认全选，仅通过行尾子步骤复选框选择，二次确认只提交选中的步骤', async () => {
+    getCluster.mockResolvedValue({ id: 42, name: '特殊环境集群' });
+    listNodes.mockResolvedValue({ items: [{ id: 1, hostname: 'cp-1', ip: '10.0.0.1', roles: ['control_plane'] }] });
+    getClusterSettings.mockResolvedValue({ paths: {} });
+    listJobs.mockResolvedValue({ items: [{ id: 80, job_type: 'precheck', status: 'success' }] });
+    getInstallPlan.mockResolvedValue({ items: [
+      { key: 'runtime', name: '安装容器运行时', stage_key: 'runtime', stage_name: '容器运行时', order: 1 },
+      { key: 'nfs-exports', name: '配置 NFS exports', stage_key: 'nfs', stage_name: 'NFS 组件', order: 2 },
+      { key: 'nfs-provisioner', name: '安装 NFS Provisioner', stage_key: 'nfs', stage_name: 'NFS 组件', order: 3 }
+    ] });
+    startInstall.mockResolvedValue({ job_id: 99 });
+    const { wrapper } = await mountAt(InstallConfirmView, '/cluster-install/42/confirm');
+    const selection = () => wrapper.get('[data-testid="install-step-selection-summary"]').text();
+    expect(selection()).toBe('将执行 3 个步骤，跳过 0 个步骤。');
+    expect(wrapper.get('[data-testid="check-all-install-steps"] input').element.checked).toBe(true);
+    expect(wrapper.find('[data-testid^="check-unit-"]').exists()).toBe(false);
+
+    await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
+    await wrapper.get('[data-testid="deployment-unit-nfs"]').trigger('click');
+    await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
+    expect(selection()).toBe('将执行 2 个步骤，跳过 1 个步骤。');
+    expect(wrapper.get('[data-testid="deployment-unit-nfs"]').text()).toContain('已选 1 / 2 个步骤');
+    expect(wrapper.get('[data-testid="check-all-install-steps"] input').element.indeterminate).toBe(true);
+    expect(wrapper.get('[data-testid="confirm-install-risk"] input').element.checked).toBe(false);
+    expect(wrapper.get('[data-testid="start-install"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).toContain('本次跳过');
+
+    await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(true);
+    expect(selection()).toBe('将执行 3 个步骤，跳过 0 个步骤。');
+    await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
+    await wrapper.get('[data-testid="check-step-nfs-provisioner"] input').setValue(false);
+    expect(selection()).toBe('将执行 1 个步骤，跳过 2 个步骤。');
+    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(true);
+    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(false);
+    await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
+    expect(selection()).toBe('将执行 0 个步骤，跳过 3 个步骤。');
+    expect(wrapper.get('[data-testid="start-install"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).toContain('请至少选择一个安装步骤');
+
+    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(true);
+    await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
+    await wrapper.get('[data-testid="check-step-nfs-provisioner"] input').setValue(false);
+    await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
+    await wrapper.get('[data-testid="start-install"]').trigger('click');
+    await flushPromises();
+    const skipped = document.querySelector('[data-testid="confirm-skipped-steps"]');
+    expect(skipped.textContent).toContain('配置 NFS exports');
+    expect(skipped.textContent).toContain('安装 NFS Provisioner');
+    expect(skipped.textContent).not.toContain('安装容器运行时');
+    expect(wrapper.get('[data-testid="check-step-nfs-exports"] input').element.disabled).toBe(true);
+    expect(startInstall).not.toHaveBeenCalled();
+    document.querySelector('[data-testid="submit-install-confirmation"]').click();
+    document.querySelector('[data-testid="submit-install-confirmation"]').click();
+    await flushPromises();
+    expect(startInstall).toHaveBeenCalledTimes(1);
+    expect(startInstall).toHaveBeenCalledWith('42', '0a58d402-2c2c-4dfb-9eb8-0f62d0242401', ['runtime']);
   });
 
   it('节点 IP 为空或非法时明确报错并禁止开始安装', async () => {

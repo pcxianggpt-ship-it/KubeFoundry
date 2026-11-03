@@ -65,6 +65,16 @@ describe('API client', () => {
     expect(fetch).toHaveBeenCalledWith('/api/clusters/1/node-test', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('sends the selected installation steps together with the confirmation', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 202, text: async () => '{"job_id":99}' });
+    vi.stubGlobal('fetch', fetch);
+    await startInstall(7, 'confirmation-id', ['16-install-containerd']);
+    expect(fetch).toHaveBeenCalledWith('/api/clusters/7/install', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ confirmation_id: 'confirmation-id', steps: ['16-install-containerd'] })
+    }));
+  });
+
   it('sends both server-side remote reset confirmations', async () => {
     const fetch = vi.fn().mockResolvedValue({
       ok: true,

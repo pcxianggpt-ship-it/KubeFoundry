@@ -102,6 +102,30 @@ class InstallResumeServiceTest {
     }
 
     @Test
+    void resumeAndRerunPreserveSelectedStepsInTheFrozenSnapshot() {
+        Cluster cluster = preparedCluster("selected-steps", false);
+        long sourceId = installs.start(cluster.getId(), java.util.List.of("16-install-containerd", "web-verify-cluster-health"));
+        Job source = jobs.findById(sourceId).orElseThrow();
+        source.markFailed();
+        jobs.saveAndFlush(source);
+        String frozen = snapshots.findByJobId(sourceId).orElseThrow().getSnapshotJson();
+        assertThat(frozen).contains("\"selectedSteps\":[\"16-install-containerd\",\"web-verify-cluster-health\"]");
+
+        long resumedId = resumes.resume(cluster.getId(), sourceId);
+        assertThat(jobService.listSteps(resumedId)).extracting(JobStep::getStepKey)
+                .containsExactly("16-install-containerd", "web-verify-cluster-health");
+        assertThat(snapshots.findByJobId(resumedId).orElseThrow().getSnapshotJson()).isEqualTo(frozen);
+        Job resumed = jobs.findById(resumedId).orElseThrow();
+        resumed.markFailed();
+        jobs.saveAndFlush(resumed);
+
+        long rerunId = resumes.rerun(cluster.getId(), resumedId);
+        assertThat(jobService.listSteps(rerunId)).extracting(JobStep::getStepKey)
+                .containsExactly("16-install-containerd", "web-verify-cluster-health");
+        assertThat(snapshots.findByJobId(rerunId).orElseThrow().getSnapshotJson()).isEqualTo(frozen);
+    }
+
+    @Test
     void resumesFailedBaseInstallAsANewSnapshotDrivenJob() {
         Cluster cluster = preparedCluster("base", false);
         long sourceJobId = installs.start(cluster.getId());

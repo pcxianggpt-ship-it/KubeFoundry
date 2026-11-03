@@ -26,6 +26,19 @@ class InstallPlanFactoryTest {
     }
 
     @Test
+    void selectsOnlyKnownStepsInServerOrderAndRejectsEmptyOrDuplicateSelections() {
+        InstallPlan plan = factory.create();
+        assertThat(plan.select(List.of("16-install-containerd", "10-setup-yum-source")).steps())
+                .extracting(InstallStep::key).containsExactly("10-setup-yum-source", "16-install-containerd");
+        assertThat(plan.select(null)).isSameAs(plan);
+        assertThatThrownBy(() -> plan.select(List.of())).hasMessageContaining("至少选择");
+        assertThatThrownBy(() -> plan.select(List.of("unknown"))).hasMessageContaining("未知安装步骤");
+        assertThatThrownBy(() -> plan.select(java.util.Arrays.asList((String) null))).hasMessageContaining("未知安装步骤");
+        assertThatThrownBy(() -> plan.select(List.of("16-install-containerd", "16-install-containerd")))
+                .hasMessageContaining("重复");
+    }
+
+    @Test
     void mapsAllBaseInstallationStepsInOrder() {
         InstallPlan plan = factory.create();
 
