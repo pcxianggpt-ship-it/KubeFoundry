@@ -36,7 +36,8 @@ systemctl is-active --quiet kubefactory-etcd-backup.timer \
     || missing "etcd 备份 service 最近一次执行未成功"
 
 [ -d "${backup_dir}" ] && [ ! -L "${backup_dir}" ] || missing "etcd 备份目录不存在"
-[ "$(stat -c '%a' "${backup_dir}")" = 700 ] || error "etcd 备份目录权限异常"
+[ -r "${backup_dir}" ] && [ -w "${backup_dir}" ] && [ -x "${backup_dir}" ] \
+    || error "etcd 备份目录不可读写或不可访问"
 
 newest=$(find "${backup_dir}" -maxdepth 1 -type f \
     -name 'kubefactory-etcd-????????T??????Z.db' -printf '%T@ %f\n' 2>/dev/null \

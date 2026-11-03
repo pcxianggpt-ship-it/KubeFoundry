@@ -29,10 +29,13 @@ export PATH="$TMP/bin:$PATH"
 printf 'spec:\n  containers:\n    - name: etcd\n      image: registry:5000/etcd:3.5.15-0\n' > "$KF_SYSTEM_ROOT/etc/kubernetes/manifests/etcd.yaml"
 printf 'fixture-snapshot\n' > "$tools/snapshot.db"
 chmod 0600 "$tools/snapshot.db"
+mkdir -p "$backup"
+chown 1001:1001 "$backup"
+chmod 0775 "$backup"
 export KF_IMPORT_SHA256
 KF_IMPORT_SHA256=$(sha256sum "$tools/snapshot.db" | cut -d' ' -f1)
 bash "$ROOT/scripts/steps/restore/import-etcd.sh" > "$TMP/result.log" 2>&1
-[ "$(stat -c %a "$backup")" = 700 ]
+[ "$(stat -c '%u:%g %a' "$backup")" = '1001:1001 775' ]
 grep -Fxq preserve-old-backup "$KF_SYSTEM_ROOT/var/backups/kubefoundry/etcd/keep.db"
 id=$(sed -n 's/^__KF_BACKUP_ID__//p' "$TMP/result.log")
 [[ "$id" =~ ^kubefactory-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]]

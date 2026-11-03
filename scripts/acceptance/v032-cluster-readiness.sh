@@ -91,7 +91,7 @@ if [ "${expect_etcd_backup}" = 1 ]; then
         || fail "etcd 备份 timer 未运行"
     [ -d "${backup_dir}" ] && [ ! -L "${backup_dir}" ] \
         || fail "etcd 备份目录不存在或不安全"
-    [ "$(stat -c '%a' "${backup_dir}")" = 700 ] || fail "etcd 备份目录权限不是 700"
+    [ -r "${backup_dir}" ] && [ -x "${backup_dir}" ] || fail "etcd 备份目录不可读取或不可访问"
     newest="$(find "${backup_dir}" -maxdepth 1 -type f \
         -name 'kubefactory-etcd-????????T??????Z.db' -printf '%f\n' | sort -r | head -n 1)"
     [ -n "${newest}" ] || fail "未找到 KubeFactory etcd 快照"

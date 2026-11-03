@@ -55,6 +55,12 @@ cat > "$TMP/bin/nerdctl" <<'EOF'
 printf 'nerdctl %s\n' "$*" >> "$KF_TEST_LOG"
 if [[ "$*" = *'image inspect'* ]] && [ "${KF_TEST_MISSING_IMAGE:-0}" = 1 ]; then exit 1; fi
 if [[ "$*" = *'--entrypoint /usr/local/bin/etcd '* ]]; then printf 'etcd Version: 3.5.15\n'; fi
+if [[ "$*" = *'--entrypoint /usr/local/bin/etcdutl '* ]]; then
+    [[ "$*" = *'--user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH'* ]] || exit 1
+    while [ "$1" != --entrypoint ]; do shift; done
+    shift 3
+    exec "$KF_SYSTEM_ROOT/tools/etcdutl" "$@"
+fi
 if [[ "$*" = *'--entrypoint /usr/local/bin/etcdctl '* ]]; then
     [ "${KF_TEST_ETCD_FAIL:-0}" != 1 ] || exit 1
     if [ "${KF_TEST_ETCD_TERM:-0}" = 1 ]; then kill -TERM "$KF_TEST_RESTORE_PID"; exit 143; fi
@@ -220,6 +226,29 @@ unchanged
 if KF_TEST_RESTORE_FAIL=1 restore; then exit 1; fi
 unchanged
 
+# 普通账号持有的备份目录和快照可扫描、预检查及恢复，不修改原权限。
+for backup_mode in 0700 0755 0775; do
+    fixture "user_owned_backup_$backup_mode"
+    user_backup="$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
+    chown 1001:1001 "$user_backup" "$user_backup/"*
+    chmod "$backup_mode" "$user_backup"
+    KF_RESTORE_ACTION=list restore
+    grep -Eq '__KF_BACKUP__.*\|42\|[0-9a-f]{64}\|verified' "$TMP/result.log"
+    KF_RESTORE_ACTION=preflight restore
+    unchanged
+    restore
+    [ "$(stat -c '%u:%g' "$user_backup")" = 1001:1001 ]
+    [ "$(stat -c %a "$user_backup")" = "${backup_mode#0}" ]
+    [ "$(stat -c %u "$user_backup/$KF_RESTORE_BACKUP_ID")" = 1001 ]
+    grep -Fxq restored-data "$KF_RESTORE_ETCD_DATA_DIR/member/snap/db"
+done
+
+fixture user_owned_backup_container
+chown 1001:1001 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd" "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd/"*
+(unset KF_RESTORE_ETCDUTL; KF_RESTORE_ACTION=preflight restore)
+unchanged
+grep -q 'nerdctl .*--cap-add DAC_READ_SEARCH .*snapshot status' "$KF_TEST_LOG"
+
 # 旧名称和目录的快照仍可列出及恢复；同名双副本必须拒绝且不暂停控制面。
 fixture legacy_backup
 new_backup="$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
@@ -293,7 +322,7 @@ if restore; then exit 1; fi
 unchanged
 chown 0 "$KF_RESTORE_ETCD_DATA_DIR"
 chown 1000 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
-if restore; then exit 1; fi
+KF_RESTORE_ACTION=preflight restore
 unchanged
 chown 0 "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd"
 chown 1000 "$KF_SYSTEM_ROOT/etc/kubernetes/pki/etcd"

@@ -18,6 +18,10 @@ safe_dir() {
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "目录路径不安全"
     case "$path/" in */./*|*/../*) fail "目录含越界片段" ;; esac
     [ -d "$path" ] && [ ! -L "$path" ] || fail "目录不存在或为符号链接: $path"
+    if [ "${2:-system}" = backup ]; then
+        [ -r "$path" ] && [ -x "$path" ] || fail "备份目录不可读取或不可访问: $path"
+        return
+    fi
     [ "$(stat -c %u -- "$path")" = 0 ] || fail "目录必须属于 root: $path"
     mode=$(stat -c %a -- "$path")
     (( (8#${mode} & 0022) == 0 )) || fail "目录允许组或其他账号写入: $path"
@@ -27,6 +31,10 @@ safe_file() {
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "文件路径不安全"
     case "$path/" in */./*|*/../*) fail "文件路径含越界片段" ;; esac
     [ -f "$path" ] && [ ! -L "$path" ] || fail "文件不存在或不是普通文件: $path"
+    if [ "${2:-system}" = backup ]; then
+        [ -r "$path" ] || fail "备份文件不可读取: $path"
+        return
+    fi
     [ "$(stat -c %u -- "$path")" = 0 ] || fail "文件必须属于 root: $path"
     mode=$(stat -c %a -- "$path")
     (( (8#${mode} & 0022) == 0 )) || fail "文件允许非 root 写入: $path"
@@ -61,7 +69,7 @@ validate_backup() {
     local id="$1" expected line actual revision
     [[ "$id" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || return 1
     for file in "$backup_dir/$id" "$backup_dir/$id.sha256" "$backup_dir/$id.status.json"; do
-        (safe_file "$file") >/dev/null 2>&1 || return 1
+        (safe_file "$file" backup) >/dev/null 2>&1 || return 1
         [ "$(stat -c %a -- "$file")" = 600 ] || return 1
     done
     [ -s "$backup_dir/$id" ] || return 1
@@ -80,8 +88,7 @@ if [ "$action" = list ]; then
     declare -A listed=()
     for backup_dir in "${backup_dirs[@]}"; do
         [ -e "$backup_dir" ] || [ -L "$backup_dir" ] || continue
-        safe_dir "$backup_dir"
-        [ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
+        safe_dir "$backup_dir" backup
         while IFS= read -r -d '' file; do
             id=${file##*/}
             [[ "$id" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || continue
@@ -120,8 +127,7 @@ if [ -n "$work_root" ]; then
     case "$work_root/" in */./*|*/../*) fail "原安装工作目录含越界片段" ;; esac
     [ -d "$work_root" ] || fail "原安装工作目录不存在"
 fi
-safe_dir "$backup_dir"
-[ "$(stat -c %a "$backup_dir")" = 700 ] || fail "备份目录权限必须为 0700"
+safe_dir "$backup_dir" backup
 [[ "${KF_RESTORE_JOB_ID:-}" =~ ^[1-9][0-9]*$ ]] || fail "缺少受管恢复任务 ID"
 [[ "${KF_RESTORE_K8S_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Kubernetes 版本格式无效"
 [[ "${KF_RESTORE_HOSTNAME:-}" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] || fail "控制节点名称无效"
@@ -215,7 +221,7 @@ available_kb=$(df -Pk "$(dirname "$data")" | awk 'NR==2 {print $4}')
 snapshot_bytes=$(stat -c %s "$backup_dir/$KF_RESTORE_BACKUP_ID")
 [[ "$available_kb" =~ ^[0-9]+$ ]] && (( available_kb * 1024 >= snapshot_bytes * 2 + 134217728 )) \
     || fail "磁盘空间不足，必须先为新数据目录及保留原数据准备空间"
-safe_dir "$backup_dir"
+safe_dir "$backup_dir" backup
 for component in kube-apiserver kube-controller-manager kube-scheduler; do
     component_image=$(yq -r '.spec.containers[0].image' "$manifests/$component.yaml")
     [[ "$component_image" = *":v${KF_RESTORE_K8S_VERSION}" ]] || fail "控制面镜像与原安装版本不一致"
@@ -245,7 +251,8 @@ etcd_tool() {
         local -a mounts=(-v "$backup_dir:/snapshots:ro")
         [ -z "$staging" ] || mounts+=(-v "$staging:/restore:rw")
         timeout "$limit" nerdctl --namespace k8s.io run --rm --pull=never --net=none --read-only \
-            --cap-drop ALL "${mounts[@]}" --entrypoint /usr/local/bin/etcdutl "$image" "$@"
+            --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH "${mounts[@]}" \
+            --entrypoint /usr/local/bin/etcdutl "$image" "$@"
     fi
 }
 snapshot_input="/snapshots/$KF_RESTORE_BACKUP_ID"

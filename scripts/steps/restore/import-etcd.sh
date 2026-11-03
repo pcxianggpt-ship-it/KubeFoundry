@@ -15,8 +15,12 @@ safe_dir() {
     local path="$1" mode
     [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "导入目录不安全"
     case "$path/" in */./*|*/../*) fail "导入路径越界" ;; esac
-    [ -d "$path" ] && [ ! -L "$path" ] && [ "$(stat -c %u -- "$path")" = 0 ] \
-        || fail "导入目录必须为 root 所有的真实目录"
+    [ -d "$path" ] && [ ! -L "$path" ] || fail "导入目录不存在或为符号链接"
+    if [ "${2:-system}" = backup ]; then
+        [ -r "$path" ] && [ -w "$path" ] && [ -x "$path" ] || fail "备份目录不可读写或不可访问"
+        return
+    fi
+    [ "$(stat -c %u -- "$path")" = 0 ] || fail "导入目录必须为 root 所有的真实目录"
     mode=$(stat -c %a -- "$path")
     (( (8#${mode} & 0022) == 0 )) || fail "导入目录允许其他账号写入"
 }
@@ -105,7 +109,7 @@ if [ "${KF_IMPORT_ACTION:-}" = cleanup ]; then
     fi
     backup="${root}/var/backups/$product/etcd"
     if [ -d "$backup" ]; then
-        safe_dir "$backup"
+        safe_dir "$backup" backup
         for temporary in "$backup/.$product-import-$KF_IMPORT_JOB_ID."*; do
             [ -e "$temporary" ] || [ -L "$temporary" ] || continue
             safe_dir "$temporary"
@@ -182,14 +186,8 @@ if [ "${KF_IMPORT_ACTION:-}" = inspect ]; then
     printf '__KF_REVISION__%s\n' "$revision"
 elif [ "${KF_IMPORT_ACTION:-}" = register ]; then
     backup="${root}/var/backups/kubefactory/etcd"
-    # 旧集群仅升级管理端时，新目录尚不存在；逐级安全创建，不改旧快照。
-    safe_dir "${root}/var/backups"
-    for parent in "${root}/var/backups/kubefactory" "$backup"; do
-        if [ ! -e "$parent" ] && [ ! -L "$parent" ]; then mkdir -m 0700 -- "$parent"; fi
-        safe_dir "$parent"
-    done
-    safe_dir "$backup"
-    [ "$(stat -c %a -- "$backup")" = 700 ] || fail "备份目录权限必须为 0700"
+    if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then mkdir -p -m 0700 -- "$backup"; fi
+    safe_dir "$backup" backup
     safe_dir "${root}/run"
     # 兼容旧版定时器使用的同一把互斥锁。
     exec 9>"${root}/run/kubefoundry-etcd-backup.lock"
