@@ -82,7 +82,7 @@ describe('安装流程', () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     listJobs.mockResolvedValue({ items: [] });
     getPrecheckResults.mockResolvedValue({ items: [
-      { id: 1, hostname: 'cp-1', check_name: '操作系统', severity: 'error', status: 'success', message: '通过' }
+      { id: 1, hostname: 'cp-1', check_name: '操作系统', severity: 'warning', status: 'pass', message: '麒麟系统' }
     ] });
     getClusterJob.mockImplementation((_clusterId, jobId) => getJob(jobId));
     getInstallPlan.mockResolvedValue({ items: [] });
@@ -109,6 +109,173 @@ describe('安装流程', () => {
     expect(getPrecheckResults).toHaveBeenCalledWith(81);
     expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/confirm');
     expect(startInstall).not.toHaveBeenCalled();
+  });
+
+  it('预检查汇总全部实际警告及风险说明，确认后才进入安装页', async () => {
+    startPrecheck.mockResolvedValue({ job_id: 81, status: 'pending' });
+    getPrecheckResults.mockResolvedValue({ items: [
+      { id: 1, hostname: 'cp-1', ip: '10.0.0.1', check_name: '操作系统版本', severity: 'warning', status: 'warning', message: '未识别为麒麟系统: ubuntu 22.04', detail: '可能存在软件包不兼容风险' },
+      { id: 2, hostname: 'worker-1', ip: '10.0.0.2', check_name: '磁盘', severity: 'warning', status: 'warning', message: '根分区可用: 2048 MB', detail: '建议清理磁盘空间' },
+      { id: 3, hostname: 'worker-2', check_name: '磁盘', severity: 'warning', status: 'fail', message: '根分区可用: 1024 MB', detail: '建议至少 10240 MB' },
+      { id: 4, hostname: 'worker-3', check_name: '磁盘', severity: 'warning', status: 'pass', message: '空间充足' }
+    ] });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    await wrapper.get('[data-testid="start-precheck"]').trigger('click');
+    FakeEventSource.instances[0].emit('precheck.result', {});
+    await flushPromises();
+    expect(wrapper.find('[data-testid="confirm-precheck"]').exists()).toBe(false);
+    FakeEventSource.instances[0].emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+    const warnings = wrapper.get('[data-testid="precheck-warnings"]');
+    expect(warnings.text()).toContain('发现 3 项警告');
+    const table = wrapper.get('[data-testid="precheck-results"]');
+    expect(table.findAll('tbody tr')).toHaveLength(3);
+    expect(table.text()).toContain('cp-1');
+    expect(table.text()).toContain('10.0.0.1');
+    expect(table.text()).toContain('可能存在软件包不兼容风险');
+    expect(table.text()).toContain('建议清理磁盘空间');
+    expect(table.text()).toContain('建议至少 10240 MB');
+    expect(wrapper.text()).not.toContain('空间充足');
+    expect(wrapper.get('[data-testid="confirm-precheck"]').text()).toBe('我已了解风险，继续安装');
+    expect(startInstall).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="confirm-precheck"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/confirm');
+    expect(startInstall).not.toHaveBeenCalled();
+  });
+
+  it('刷新已成功的预检查仍需确认警告，重新检查后清除上次确认入口', async () => {
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status: 'success' }] });
+    getPrecheckResults.mockResolvedValue({ items: [{ id: 1, hostname: 'cp-1', check_name: '磁盘', severity: 'warning', status: 'warning', message: '磁盘空间不足' }] });
+    startPrecheck.mockResolvedValue({ job_id: 82 });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('磁盘空间不足');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+    await wrapper.get('[data-testid="start-precheck"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="confirm-precheck"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="precheck-warnings"]').exists()).toBe(false);
+    FakeEventSource.instances[0].emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+    expect(wrapper.get('[data-testid="confirm-precheck"]').exists()).toBe(true);
+  });
+
+  it.each(['failed', 'success'])('存在阻断失败时，即使任务状态为 %s 也不能确认继续', async status => {
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status }] });
+    getPrecheckResults.mockResolvedValue({ items: [
+      { id: 1, hostname: 'cp-1', check_name: '磁盘', severity: 'warning', status: 'warning', message: '磁盘空间不足' },
+      { id: 2, hostname: 'cp-1', check_name: 'CPU', severity: 'error', status: 'fail', message: 'CPU 不足' }
+    ] });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('磁盘空间不足');
+    const confirm = wrapper.find('[data-testid="confirm-precheck"]');
+    if (confirm.exists()) {
+      expect(confirm.attributes('disabled')).toBeDefined();
+      await confirm.trigger('click');
+    }
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+  });
+
+  it('最终结果读取失败时停留并重试，防止尚未读取的警告被跳过', async () => {
+    startPrecheck.mockResolvedValue({ job_id: 81 });
+    getPrecheckResults.mockRejectedValueOnce(new Error('结果读取失败'));
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    await wrapper.get('[data-testid="start-precheck"]').trigger('click');
+    FakeEventSource.instances[0].emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('结果读取失败');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+    expect(wrapper.find('[data-testid="confirm-precheck"]').exists()).toBe(false);
+
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status: 'success' }] });
+    getPrecheckResults.mockResolvedValue({ items: [{ id: 1, hostname: 'cp-1', check_name: '操作系统版本', severity: 'warning', status: 'warning', message: '非麒麟系统' }] });
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('非麒麟系统');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+  });
+
+  it('迟到的运行中结果不能覆盖最终警告清单', async () => {
+    startPrecheck.mockResolvedValue({ job_id: 81 });
+    let resolveEarlier;
+    getPrecheckResults.mockImplementationOnce(() => new Promise(resolve => { resolveEarlier = resolve; }));
+    getPrecheckResults.mockResolvedValueOnce({ items: [{ id: 1, hostname: 'cp-1', check_name: '磁盘', severity: 'warning', status: 'warning', message: '磁盘空间不足' }] });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    await wrapper.get('[data-testid="start-precheck"]').trigger('click');
+    const stream = FakeEventSource.instances[0];
+    stream.emit('precheck.result', {});
+    stream.emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    resolveEarlier({ items: [] });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('磁盘空间不足');
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+  });
+
+  it('默认只展示警告和异常，正常项通过下拉按钮展开和收起，重新预检查恢复收起', async () => {
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status: 'success' }] });
+    startPrecheck.mockResolvedValue({ job_id: 82 });
+    getPrecheckResults.mockResolvedValue({ items: [
+      { id: 1, hostname: 'cp-1', check_name: 'CPU', severity: 'error', status: 'pass', message: 'CPU 正常' },
+      { id: 2, hostname: 'cp-1', check_name: '磁盘', severity: 'warning', status: 'warning', message: '磁盘警告' },
+      { id: 3, hostname: 'worker-1', check_name: 'SSH', severity: 'error', status: 'success', message: 'SSH 正常' },
+      { id: 4, hostname: 'worker-2', check_name: '内存', severity: 'error', status: 'fail', message: '内存不足' },
+      { id: 5, hostname: 'worker-3', check_name: '系统环境', severity: 'error', status: 'error', message: '环境异常' }
+    ] });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    expect(wrapper.get('[data-testid="start-precheck"]').text()).toBe('预检查');
+    expect(wrapper.get('[data-testid="precheck-results"]').findAll('tbody tr')).toHaveLength(3);
+    expect(wrapper.text()).toContain('磁盘警告');
+    expect(wrapper.text()).toContain('内存不足');
+    expect(wrapper.text()).toContain('环境异常');
+    expect(wrapper.text()).not.toContain('CPU 正常');
+    expect(wrapper.text()).not.toContain('SSH 正常');
+    const toggle = wrapper.get('[data-testid="toggle-normal-precheck-results"]');
+    expect(toggle.text()).toBe('查看所有（5）');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    await toggle.trigger('click');
+    expect(toggle.text()).toBe('收起正常项（2）');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('[data-testid="precheck-results"]').findAll('tbody tr')).toHaveLength(5);
+    expect(wrapper.text()).toContain('CPU 正常');
+    expect(wrapper.text()).toContain('SSH 正常');
+    expect(wrapper.findAll('.precheck-result-message').filter(message => message.text() === '磁盘警告')).toHaveLength(1);
+    await toggle.trigger('click');
+    expect(wrapper.get('[data-testid="precheck-results"]').findAll('tbody tr')).toHaveLength(3);
+    expect(wrapper.text()).not.toContain('CPU 正常');
+    await toggle.trigger('click');
+    await wrapper.get('[data-testid="start-precheck"]').trigger('click');
+    await flushPromises();
+    FakeEventSource.instances[0].emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="toggle-normal-precheck-results"]').attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('[data-testid="precheck-results"]').findAll('tbody tr')).toHaveLength(3);
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
+  });
+
+  it('只有正常结果时默认收起，仍可展开查看全部通过项', async () => {
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status: 'success' }] });
+    const { wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    expect(wrapper.find('[data-testid="precheck-results"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="precheck-warnings"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('当前已返回的检查项均正常');
+    expect(wrapper.text()).not.toContain('麒麟系统');
+    await wrapper.get('[data-testid="toggle-normal-precheck-results"]').trigger('click');
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('麒麟系统');
+    expect(wrapper.get('[data-testid="confirm-precheck"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it.each(['failed', 'error', 'unknown'])('异常状态 %s 默认可见且阻止继续安装', async status => {
+    listJobs.mockResolvedValue({ items: [{ id: 81, job_type: 'precheck', status: 'success' }] });
+    getPrecheckResults.mockResolvedValue({ items: [{ id: 1, hostname: 'cp-1', check_name: '系统环境', severity: 'error', status, message: '需要处理的异常' }] });
+    const { router, wrapper } = await mountAt(PrecheckView, '/cluster-install/42/precheck', { clusterId: 42 });
+    expect(wrapper.get('[data-testid="precheck-results"]').text()).toContain('需要处理的异常');
+    expect(wrapper.find('[data-testid="toggle-normal-precheck-results"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="confirm-precheck"]').attributes('disabled')).toBeDefined();
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-install/42/precheck');
   });
 
   it('安装概览从开始安装入口进入预检查页', async () => {

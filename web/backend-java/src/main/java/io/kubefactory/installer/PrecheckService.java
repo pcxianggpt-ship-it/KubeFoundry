@@ -33,8 +33,6 @@ public class PrecheckService {
             echo "__KF__CPU=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 0)"
             echo "__KF__MEM=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
             echo "__KF__DISK=$(df -Pm / 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
-            echo "__KF__SWAP=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
-            echo "__KF__HOSTNAME=$(hostname 2>/dev/null || echo unknown)"
             echo "__KF__ARCH=$(uname -m 2>/dev/null || echo unknown)"
             command -v bash >/dev/null 2>&1 && echo "__KF__BASH=present" || echo "__KF__BASH=missing"
             command -v systemctl >/dev/null 2>&1 && echo "__KF__SYSTEMD=present" || echo "__KF__SYSTEMD=missing"
@@ -196,8 +194,12 @@ public class PrecheckService {
                         : "未获得已验证的 root 执行权限",
                 "登录 UID=" + values.getOrDefault("LOGIN_USER", "unknown") + "; 执行 UID="
                         + values.getOrDefault("USER", "unknown") + "; 方式=" + mode));
-        checks.add(new PrecheckCheck("os", "操作系统版本", "info", "pass",
-                (os.type() + " " + os.version()).trim(), values.getOrDefault("OS", "")));
+        boolean kylin = "kylin".equalsIgnoreCase(os.type());
+        String osDescription = value((os.type() + " " + os.version()).trim(), "未知操作系统");
+        checks.add(new PrecheckCheck("os", "操作系统版本", "warning", kylin ? "pass" : "warning",
+                kylin ? osDescription : "未识别为麒麟系统: " + osDescription,
+                kylin ? values.getOrDefault("OS", "")
+                        : "当前安装介质与脚本基于麒麟系统准备，非麒麟系统可能存在软件包、依赖及系统配置不兼容风险，请确认兼容性后继续安装。"));
         String arch = normalizeArch(values.get("ARCH"));
         checks.add(new PrecheckCheck("arch", "系统架构", "error",
                 arch.isBlank() ? "fail" : "pass", arch.isBlank() ? "unknown" : arch, ""));
@@ -212,17 +214,12 @@ public class PrecheckService {
         int disk = integer(values.get("DISK"));
         checks.add(new PrecheckCheck("disk", "磁盘", "warning",
                 disk >= 10240 ? "pass" : "warning", "根分区可用: " + disk + " MB", "建议至少 10240 MB"));
-        int swap = integer(values.get("SWAP"));
-        checks.add(new PrecheckCheck("swap", "Swap", "warning",
-                swap == 0 ? "pass" : "warning", "Swap: " + swap + " MB", "Kubernetes 建议关闭 swap"));
         checks.add(new PrecheckCheck("bash", "bash", "error",
                 "present".equals(values.get("BASH")) ? "pass" : "fail",
                 "present".equals(values.get("BASH")) ? "bash 可用" : "bash 缺失", ""));
         checks.add(new PrecheckCheck("systemd", "systemd", "error",
                 "present".equals(values.get("SYSTEMD")) ? "pass" : "fail",
                 "present".equals(values.get("SYSTEMD")) ? "systemd 可用" : "systemd 缺失", ""));
-        checks.add(new PrecheckCheck("hostname", "Hostname", "info", "pass",
-                values.getOrDefault("HOSTNAME", "unknown"), ""));
         List<String> usedPorts = List.of("6443", "2379", "2380", "10250", "10257", "10259")
                 .stream().filter(port -> "used".equals(values.get("PORT_" + port))).toList();
         checks.add(new PrecheckCheck("ports", "关键端口", "error",

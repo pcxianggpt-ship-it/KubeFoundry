@@ -20,6 +20,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -111,7 +113,50 @@ class PrecheckServiceTest {
     }
 
     @Test
-    void nonRootWithVerifiedSudoPassesWhileSwapRemainsWarning() throws Exception {
+    void kylinOperatingSystemUsesWarningSeverityButPassesWithoutRisk() throws Exception {
+        stubHealthyPrecheck();
+        long jobId = service.start(cluster.getId());
+        assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("success");
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .filteredOn(result -> "os".equals(result.getCheckKey()))
+                .hasSize(3).allSatisfy(result -> {
+                    assertThat(result.getSeverity()).isEqualTo("warning");
+                    assertThat(result.getStatus()).isEqualTo("pass");
+                    assertThat(result.getMessage()).contains("kylin", "V10");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "ubuntu", "centos", "unknown" })
+    void nonKylinOperatingSystemsWarnAboutCompatibilityWithoutFailingTheJob(String osType) throws Exception {
+        for (Node configuredNode : nodes.findByClusterIdOrderById(cluster.getId())) {
+            configuredNode.completeNodeTest(osType, "22.04", "amd64");
+            nodes.saveAndFlush(configuredNode);
+        }
+        when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
+                eq("web-precheck-node-env"), any(), any()))
+                .thenReturn(new RemoteStepRunner.CommandOutcome(0, healthyOutput(
+                        "__KF__OS_RELEASE__ID=\"" + osType + "\"\n__KF__OS_RELEASE__VERSION_ID=\"22.04\"\n"),
+                        "", "logs/precheck.log"));
+        long jobId = service.start(cluster.getId());
+        assertThat(executor.awaitIdle(5, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("success");
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .filteredOn(result -> "os".equals(result.getCheckKey()))
+                .hasSize(3).allSatisfy(result -> {
+                    assertThat(result.getSeverity()).isEqualTo("warning");
+                    assertThat(result.getStatus()).isEqualTo("warning");
+                    assertThat(result.getMessage()).contains("未识别为麒麟系统", osType, "22.04");
+                    assertThat(result.getDetail()).contains("不兼容风险");
+                });
+        assertThat(nodes.findById(node.getId()).orElseThrow().getNodeTestStatus()).isEqualTo("success");
+    }
+
+    @Test
+    void nonRootWithVerifiedSudoPassesWithoutHostnameOrSwapChecks() throws Exception {
         when(runner.runCommandCapture(anyLong(), any(Cluster.class), any(Node.class),
                 eq("web-precheck-node-env"), any(), any()))
                 .thenReturn(new RemoteStepRunner.CommandOutcome(
@@ -120,6 +165,7 @@ class PrecheckServiceTest {
                                 __KF__LOGIN_USER=1000
                                 __KF__PRIVILEGE_MODE=sudo
                                 __KF__SWAP=512
+                                __KF__HOSTNAME=legacy-hostname
                                 """), "", "logs/cp-a.log"));
 
         long jobId = service.start(cluster.getId());
@@ -128,9 +174,12 @@ class PrecheckServiceTest {
         assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo("success");
         assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
                 .filteredOn(result -> "cp-a".equals(result.getNode().getHostname())
-                        && List.of("user", "swap").contains(result.getCheckKey()))
+                        && "user".equals(result.getCheckKey()))
                 .extracting(PrecheckResult::getStatus)
-                .containsExactly("pass", "warning");
+                .containsExactly("pass");
+        assertThat(results.findByJobIdOrderByNodeIdAscIdAsc(jobId))
+                .extracting(PrecheckResult::getCheckKey).doesNotContain("swap", "hostname");
+        assertThat(PrecheckService.CHECK_COMMAND).doesNotContain("__KF__SWAP=", "__KF__HOSTNAME=", "SwapTotal");
         assertThat(events.findTop100ByJobIdAndIdGreaterThanOrderById(jobId, 0))
                 .filteredOn(event -> "precheck.result".equals(event.getType()))
                 .extracting(JobEvent::getPayload)
@@ -316,8 +365,6 @@ class PrecheckServiceTest {
                 __KF__CPU=4
                 __KF__MEM=8192
                 __KF__DISK=20480
-                __KF__SWAP=0
-                __KF__HOSTNAME=cp-a
                 __KF__ARCH=x86_64
                 __KF__BASH=present
                 __KF__SYSTEMD=present
