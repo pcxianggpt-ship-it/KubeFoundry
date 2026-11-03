@@ -49,6 +49,7 @@
           :cluster-id="cluster.id"
           :locked="configurationLocked"
           @cluster-updated="refreshCluster"
+          @next="router.push({ name: 'cluster-config-workspace', params: { clusterId: cluster.id, stage: 'components' } })"
         />
 
         <KubemateComponentsView

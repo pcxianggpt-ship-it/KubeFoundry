@@ -451,7 +451,7 @@ describe('安装流程', () => {
     const { wrapper } = await mountAt(InstallConfirmView, '/cluster-install/42/confirm');
     const selection = () => wrapper.get('[data-testid="install-step-selection-summary"]').text();
     expect(selection()).toBe('将执行 3 个步骤，跳过 0 个步骤。');
-    expect(wrapper.get('[data-testid="check-all-install-steps"] input').element.checked).toBe(true);
+    expect(wrapper.find('[data-testid="check-all-install-steps"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid^="check-unit-"]').exists()).toBe(false);
 
     await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
@@ -459,7 +459,6 @@ describe('安装流程', () => {
     await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
     expect(selection()).toBe('将执行 2 个步骤，跳过 1 个步骤。');
     expect(wrapper.get('[data-testid="deployment-unit-nfs"]').text()).toContain('已选 1 / 2 个步骤');
-    expect(wrapper.get('[data-testid="check-all-install-steps"] input').element.indeterminate).toBe(true);
     expect(wrapper.get('[data-testid="confirm-install-risk"] input').element.checked).toBe(false);
     expect(wrapper.get('[data-testid="start-install"]').attributes('disabled')).toBeDefined();
     expect(wrapper.text()).toContain('本次跳过');
@@ -469,16 +468,14 @@ describe('安装流程', () => {
     await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
     await wrapper.get('[data-testid="check-step-nfs-provisioner"] input').setValue(false);
     expect(selection()).toBe('将执行 1 个步骤，跳过 2 个步骤。');
-    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(true);
-    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(false);
+    await wrapper.get('[data-testid="deployment-unit-runtime"]').trigger('click');
+    await wrapper.get('[data-testid="check-step-runtime"] input').setValue(false);
     await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
     expect(selection()).toBe('将执行 0 个步骤，跳过 3 个步骤。');
     expect(wrapper.get('[data-testid="start-install"]').attributes('disabled')).toBeDefined();
     expect(wrapper.text()).toContain('请至少选择一个安装步骤');
 
-    await wrapper.get('[data-testid="check-all-install-steps"] input').setValue(true);
-    await wrapper.get('[data-testid="check-step-nfs-exports"] input').setValue(false);
-    await wrapper.get('[data-testid="check-step-nfs-provisioner"] input').setValue(false);
+    await wrapper.get('[data-testid="check-step-runtime"] input').setValue(true);
     await wrapper.get('[data-testid="confirm-install-risk"] input').setValue(true);
     await wrapper.get('[data-testid="start-install"]').trigger('click');
     await flushPromises();

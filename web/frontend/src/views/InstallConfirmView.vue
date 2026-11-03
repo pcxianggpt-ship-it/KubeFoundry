@@ -46,13 +46,6 @@
       </section>
       <section class="confirm-install-plan" aria-labelledby="install-plan-heading">
         <div class="panel-heading"><div><h2 id="install-plan-heading">安装计划</h2><p>按部署单元组织，共 {{ deploymentUnits.length }} 个单元、{{ plan.length }} 个步骤。</p></div></div>
-        <el-checkbox
-          data-testid="check-all-install-steps"
-          :model-value="selectedSteps.length > 0 && selectedSteps.length === plan.length"
-          :indeterminate="selectedSteps.length > 0 && selectedSteps.length < plan.length"
-          :disabled="starting || confirmationOpen || !plan.length"
-          @change="checked => selectedSteps = checked ? plan.map(step => step.key) : []"
-        >全选步骤</el-checkbox>
         <p data-testid="install-step-selection-summary" aria-live="polite">将执行 {{ selectedSteps.length }} 个步骤，跳过 {{ skippedSteps.length }} 个步骤。</p>
         <p class="field-hint">取消勾选可跳过已完成或无需执行的步骤。跳过前请确认后续步骤所需的环境与文件已就绪。</p>
         <DeploymentUnitList v-model:checked-keys="selectedSteps" :units="deploymentUnits" :selectable="false" checkable :disabled="starting || confirmationOpen" aria-label="安装计划部署单元" />

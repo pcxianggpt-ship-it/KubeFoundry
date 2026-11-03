@@ -6,25 +6,26 @@
         <h2>服务器节点</h2>
       </div>
       <div class="section-actions">
-        <el-button data-testid="add-node" :icon="Plus" :disabled="locked" @click="openEditor()">添加节点</el-button>
+        <el-button data-testid="add-node" :icon="Plus" :disabled="locked" @click="openEditor()">添加</el-button>
         <el-button
           data-testid="copy-selected-nodes"
           :icon="CopyDocument"
           :disabled="locked || !selectedIds.length || running"
           @click="copySelected"
         >
-          复制所选
+          复制
         </el-button>
         <el-button
           data-testid="test-all-nodes"
           type="primary"
           :icon="Connection"
           :loading="running"
-        :disabled="!canTest"
+          :disabled="!canTest"
           @click="runTest"
         >
-          测试全部节点
+          测试
         </el-button>
+        <el-button data-testid="next-components" type="primary" :icon="ArrowRight" :disabled="!canProceed" @click="emit('next')">下一步</el-button>
       </div>
     </div>
 
@@ -88,7 +89,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Connection, CopyDocument, Monitor, Plus, Refresh } from '@element-plus/icons-vue';
+import { ArrowRight, Connection, CopyDocument, Monitor, Plus, Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import NodeEditor from '../components/nodes/NodeEditor.vue';
 import NodeSshKeyHelp from '../components/nodes/NodeSshKeyHelp.vue';
@@ -103,7 +104,7 @@ const props = defineProps({
   clusterId: { type: [String, Number], required: true },
   locked: { type: Boolean, default: false }
 });
-const emit = defineEmits(['cluster-updated']);
+const emit = defineEmits(['cluster-updated', 'next']);
 const nodes = ref([]);
 const selectedIds = ref([]);
 const activities = ref([]);
@@ -126,6 +127,8 @@ const showConfigHelp = computed(() => configHelpExpanded.value
   && (sudoFailedNodes.value.length > 0 || keyFailedNodes.value.length > 0));
 const canTest = computed(() => !props.locked && !running.value && nodes.value.length > 0 && nodes.value.every((node) =>
   !node.is_draft && node.hostname && node.ip && node.has_password));
+const canProceed = computed(() => !loading.value && !running.value && !errorMessage.value && nodes.value.length > 0
+  && nodes.value.every((node) => !node.is_draft && node.node_test_status === 'success'));
 
 onMounted(loadNodes);
 onBeforeUnmount(disconnect);

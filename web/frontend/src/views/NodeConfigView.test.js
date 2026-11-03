@@ -38,6 +38,35 @@ describe('NodeConfigView', () => {
     ] });
   });
 
+  it('节点全部测试成功且任务结束后，允许进入下一步', async () => {
+    const payload = await listNodes();
+    startNodeTest.mockResolvedValue({ job_id: 93, status: 'pending' });
+    const wrapper = mount(NodeConfigView, {
+      props: { clusterId: 42 },
+      global: { plugins: [ElementPlus] }
+    });
+    expect(wrapper.get('[data-testid="next-components"]').attributes('disabled')).toBeDefined();
+    await flushPromises();
+    await wrapper.get('[data-testid="next-components"]').trigger('click');
+    expect(wrapper.emitted('next')).toBeUndefined();
+
+    await wrapper.get('[data-testid="test-all-nodes"]').trigger('click');
+    await flushPromises();
+    const source = FakeEventSource.instances[0];
+    for (const node of payload.items) {
+      source.emit('node.status', { payload: { node_id: node.id, status: 'success' } });
+    }
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[data-testid="next-components"]').attributes('disabled')).toBeDefined();
+
+    listNodes.mockResolvedValue({ items: payload.items.map(node => ({ ...node, node_test_status: 'success' })) });
+    source.emit('job.status', { payload: { status: 'success' } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="next-components"]').attributes('disabled')).toBeUndefined();
+    await wrapper.get('[data-testid="next-components"]').trigger('click');
+    expect(wrapper.emitted('next')).toHaveLength(1);
+  });
+
   it('显示密码占位、中文状态并通过SSE更新节点活动', async () => {
     startNodeTest.mockResolvedValue({ job_id: 91, status: 'pending' });
     const wrapper = mount(NodeConfigView, {

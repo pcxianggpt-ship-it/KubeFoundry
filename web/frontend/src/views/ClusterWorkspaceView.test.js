@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ClusterWorkspaceView from './ClusterWorkspaceView.vue';
 import { createAppRouter } from '../router';
-import { createCluster, getCluster, listJobs, updateCluster } from '../api/client';
+import { createCluster, getCluster, listJobs, listNodes, updateCluster } from '../api/client';
 
 vi.mock('../api/client', () => ({
   getCluster: vi.fn(),
@@ -14,6 +14,7 @@ vi.mock('../api/client', () => ({
   listComponents: vi.fn().mockResolvedValue({ enabled: false, groups: [] }),
   updateComponents: vi.fn(),
   listClusters: vi.fn(),
+  listNodes: vi.fn(),
   listJobs: vi.fn().mockResolvedValue({ items: [] }),
   getPrecheckResults: vi.fn().mockResolvedValue({ items: [] }),
   startPrecheck: vi.fn()
@@ -35,6 +36,7 @@ async function mountAt(path) {
 describe('ClusterWorkspaceView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listNodes.mockResolvedValue({ items: [] });
     getCluster.mockResolvedValue({
       id: 42,
       name: '生产集群',
@@ -50,6 +52,23 @@ describe('ClusterWorkspaceView', () => {
     expect(getCluster).toHaveBeenCalledWith('42');
     expect(wrapper.get('[data-stage-key="components"]').attributes('aria-current')).toBe('step');
     expect(wrapper.get('h1').text()).toBe('生产集群');
+    expect(wrapper.get('[data-testid="stage-content"]').text()).toContain('Kubemate 组件配置');
+  });
+
+  it('节点页面使用简短按钮文案，下一步进入当前集群的 Kubemate 组件', async () => {
+    getCluster.mockResolvedValue({ id: 42, name: '生产集群', status: 'draft', node_test_status: 'success' });
+    listNodes.mockResolvedValue({ items: [
+      { id: 1, hostname: 'cp-1', ip: '10.0.0.1', roles: ['control_plane'], node_test_status: 'success' }
+    ] });
+    const { router, wrapper } = await mountAt('/cluster-config/42/nodes');
+
+    expect(wrapper.get('[data-testid="add-node"]').text()).toBe('添加');
+    expect(wrapper.get('[data-testid="copy-selected-nodes"]').text()).toBe('复制');
+    expect(wrapper.get('[data-testid="test-all-nodes"]').text()).toBe('测试');
+    await wrapper.get('[data-testid="next-components"]').trigger('click');
+    await flushPromises();
+
+    expect(router.currentRoute.value.fullPath).toBe('/cluster-config/42/components');
     expect(wrapper.get('[data-testid="stage-content"]').text()).toContain('Kubemate 组件配置');
   });
 
