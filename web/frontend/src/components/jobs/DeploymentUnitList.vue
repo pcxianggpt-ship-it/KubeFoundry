@@ -129,7 +129,36 @@ function targetScopeLabel(scope) {
 <style scoped>
 .job-stage-plan-item.job-stage-plan-item--checkable { grid-template-columns: 20px minmax(0, 1fr) auto; }
 .job-stage-plan-actions { display: flex; align-items: center; justify-self: end; gap: 12px; }
-.job-stage-plan-checkbox { justify-content: center; width: 32px; height: 32px; margin: 0; }
-.job-stage-plan-checkbox :deep(.el-checkbox__inner) { width: 20px; height: 20px; border-radius: 50%; }
-.job-stage-plan-checkbox :deep(.el-checkbox__inner::after) { left: 7px; top: 4px; }
+.job-stage-plan-checkbox {
+  --el-checkbox-border-radius: 6px;
+  --el-checkbox-input-border: 1.5px solid var(--el-text-color-placeholder);
+  --el-checkbox-checked-bg-color: var(--el-color-primary);
+  --el-checkbox-checked-input-border-color: var(--el-color-primary);
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+.job-stage-plan-checkbox :deep(.el-checkbox__inner) { width: 22px; height: 22px; border-radius: 6px; }
+.job-stage-plan-checkbox :deep(.el-checkbox__inner::after) {
+  width: 5px;
+  height: 9px;
+  border-width: 2px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -60%) rotate(45deg) scaleY(0);
+}
+.job-stage-plan-checkbox :deep(.el-checkbox__input.is-checked .el-checkbox__inner::after) {
+  transform: translate(-50%, -60%) rotate(45deg) scaleY(1);
+}
+.job-stage-plan-checkbox :deep(.el-checkbox__input:has(.el-checkbox__original:focus-visible) .el-checkbox__inner) {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 3px;
+}
+@media (max-width: 520px) {
+  .job-stage-plan-item.job-stage-plan-item--checkable { grid-template-columns: 20px minmax(0, 1fr) 44px; column-gap: 12px; }
+  .job-stage-plan-actions { display: contents; }
+  .job-stage-plan-checkbox { grid-column: 3; grid-row: 1 / 3; }
+  .job-stage-plan-actions .job-stage-status { grid-column: 2; grid-row: 2; justify-self: start; text-align: left; }
+}
 </style>
