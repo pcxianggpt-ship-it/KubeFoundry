@@ -24,11 +24,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 显式启用的真实备份扫描：仅写入并清理私有工具暂存，不执行恢复。 */
+/** 显式启用的真实备份扫描：不上传工具、不创建暂存目录、不执行恢复。 */
 @EnabledIfEnvironmentVariable(named = "KF_ACCEPTANCE_ETCD_HOST", matches = ".+")
 class EtcdBackupAcceptanceTest {
     @Test
-    void scansRealManagedBackupsAndCleansInspectionTools() throws Exception {
+    void scansRealManagedBackupsWithoutCreatingInspectionTools() throws Exception {
         String host = required("KF_ACCEPTANCE_ETCD_HOST");
         Map<String, List<String>> fingerprints = new ObjectMapper().readValue(
                 required("KF_ACCEPTANCE_SSH_FINGERPRINTS"), new TypeReference<>() { });
@@ -59,8 +59,12 @@ class EtcdBackupAcceptanceTest {
             when(nodes.findByClusterIdOrderById(42L)).thenReturn(List.of(control));
             EtcdRestoreScripts scripts = new EtcdRestoreScripts(
                     Path.of(System.getProperty("user.dir")).toAbsolutePath().toString());
-            EtcdBackupService service = new EtcdBackupService(clusters, nodes, sessions, ssh, scripts,
-                    new EtcdRestoreTools(ssh, scripts));
+            EtcdBackupService service = new EtcdBackupService(clusters, nodes, sessions, ssh, scripts);
+            String inspectionDirectories = "if [ -d /var/lib/kubefactory/etcd-inspect ]; then "
+                    + "find /var/lib/kubefactory/etcd-inspect -mindepth 1 -maxdepth 1 -print | sort; fi";
+            var before = sessions.withSession(cluster, control, session -> ssh.execute(session,
+                    inspectionDirectories, Duration.ofSeconds(15)));
+            assertThat(before.exitCode()).isZero();
             EtcdBackupService.Catalog catalog = service.list(42L);
             assertThat(catalog.errors()).isEmpty();
             assertThat(catalog.restoreSupported()).isTrue();
@@ -70,11 +74,11 @@ class EtcdBackupAcceptanceTest {
                 assertThat(backup.revision()).isPositive();
                 assertThat(backup.bytes()).isPositive();
             });
-            var cleanup = sessions.withSession(cluster, control, session -> ssh.execute(session,
-                    "find /var/lib/kubefactory/etcd-inspect -mindepth 1 -maxdepth 1 -print",
+            var after = sessions.withSession(cluster, control, session -> ssh.execute(session,
+                    inspectionDirectories,
                     Duration.ofSeconds(15)));
-            assertThat(cleanup.exitCode()).isZero();
-            assertThat(cleanup.stdout()).isEmpty();
+            assertThat(after.exitCode()).isZero();
+            assertThat(after.stdout()).isEqualTo(before.stdout());
         } finally { Arrays.fill(password, '\0'); }
     }
 

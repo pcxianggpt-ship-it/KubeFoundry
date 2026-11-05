@@ -1,6 +1,11 @@
 package io.kubefactory.installer;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import io.kubefactory.cluster.Cluster;
 import io.kubefactory.cluster.ClusterRepository;
 import io.kubefactory.cluster.ClusterService.ResourceNotFoundException;
@@ -8,12 +13,14 @@ import io.kubefactory.cluster.Node;
 import io.kubefactory.cluster.NodeRepository;
 import io.kubefactory.ssh.SshCommandResult;
 import io.kubefactory.ssh.SshService;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +28,14 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class EtcdBackupService {
+    private static final ObjectReader STATUS_READER = new ObjectMapper().reader()
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private final ClusterRepository clusters;
     private final NodeRepository nodes;
     private final RemoteSessionProvider sessions;
     private final SshService ssh;
     private final EtcdRestoreScripts scripts;
-    private final EtcdRestoreTools tools;
     private EtcdSnapshotImportRepository imports;
     private InstallationSnapshotService installations;
 
@@ -36,13 +45,12 @@ public class EtcdBackupService {
     void installations(InstallationSnapshotService installations) { this.installations = installations; }
 
     public EtcdBackupService(ClusterRepository clusters, NodeRepository nodes,
-            RemoteSessionProvider sessions, SshService ssh, EtcdRestoreScripts scripts, EtcdRestoreTools tools) {
+            RemoteSessionProvider sessions, SshService ssh, EtcdRestoreScripts scripts) {
         this.clusters = clusters;
         this.nodes = nodes;
         this.sessions = sessions;
         this.ssh = ssh;
         this.scripts = scripts;
-        this.tools = tools;
     }
 
     public Catalog list(long clusterId) {
@@ -68,12 +76,8 @@ public class EtcdBackupService {
     }
 
     List<Backup> forNode(Cluster cluster, Node node) throws Exception {
-        SshCommandResult result = sessions.withSession(cluster, node, session -> {
-            try (EtcdRestoreTools.Stage stage = tools.inspection(session, node.getArchitecture())) {
-                return ssh.execute(session, scripts.command(Map.of("KF_RESTORE_ACTION", "list",
-                        "KF_RESTORE_TOOLS_DIR", stage.directory())), Duration.ofMinutes(10));
-            }
-        });
+        SshCommandResult result = sessions.withSession(cluster, node, session ->
+                ssh.execute(session, scripts.command(Map.of("KF_RESTORE_ACTION", "list")), Duration.ofMinutes(10)));
         if (result.exitCode() != 0) throw new IllegalArgumentException("受管 etcd 备份扫描失败");
         List<Backup> found = parse(node, result.stdout());
         if (imports == null) return found;
@@ -113,10 +117,11 @@ public class EtcdBackupService {
                 String created = LocalDateTime.parse(timestamp, DateTimeFormatter
                         .ofPattern("uuuuMMdd'T'HHmmss'Z'").withResolverStyle(ResolverStyle.STRICT))
                         .toInstant(ZoneOffset.UTC).toString();
+                long revision = readRevision(fields[2]);
                 boolean valid = "verified".equals(fields[4]) && fields[3].matches("[0-9a-f]{64}")
-                        && Long.parseLong(fields[1]) > 0 && Long.parseLong(fields[2]) > 0;
+                        && Long.parseLong(fields[1]) > 0 && revision > 0;
                 result.add(new Backup(node.getId(), node.getHostname(), fields[0], created,
-                        valid ? Long.parseLong(fields[1]) : 0, valid ? Long.parseLong(fields[2]) : 0,
+                        valid ? Long.parseLong(fields[1]) : 0, valid ? revision : 0,
                         valid ? fields[3] : "", valid ? "verified" : "invalid",
                         valid ? "受管附件及 SHA-256 验证通过；恢复前还会验证快照内部状态" : "快照或完整性附件缺失、损坏或路径权限不安全"));
             } catch (IllegalArgumentException | java.time.DateTimeException ignored) {
@@ -124,6 +129,17 @@ public class EtcdBackupService {
             }
         }
         return List.copyOf(result);
+    }
+
+    private static long readRevision(String encoded) {
+        try {
+            JsonNode status = STATUS_READER.readTree(Base64.getDecoder().decode(encoded));
+            JsonNode revision = status == null ? null : status.get("revision");
+            return revision != null && revision.isIntegralNumber() && revision.asText().matches("[1-9][0-9]{0,17}")
+                    ? revision.longValue() : 0;
+        } catch (IOException | IllegalArgumentException exception) {
+            return 0;
+        }
     }
 
     static boolean validId(String value) {

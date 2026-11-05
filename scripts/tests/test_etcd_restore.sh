@@ -208,8 +208,14 @@ unchanged() {
 }
 
 fixture listing
-KF_RESTORE_ACTION=list restore
-grep -Eq '__KF_BACKUP__.*\|42\|[0-9a-f]{64}\|verified' "$TMP/result.log"
+mkdir "$TMP/no-yq-bin"
+for command in bash id stat sha256sum find timeout base64 wc cat sort; do
+    ln -s "$(command -v "$command")" "$TMP/no-yq-bin/$command"
+done
+PATH="$TMP/no-yq-bin" KF_RESTORE_ACTION=list KF_RESTORE_TOOLS_DIR=/missing-tools restore
+grep -Eq '__KF_BACKUP__.*\|[A-Za-z0-9+/=]+\|[0-9a-f]{64}\|verified' "$TMP/result.log"
+cut -d'|' -f3 "$TMP/result.log" | base64 -d | grep -Fq '"revision":42'
+[ ! -e "$KF_SYSTEM_ROOT/var/lib/kubefactory/etcd-inspect" ]
 printf 'corruption' >> "$KF_SYSTEM_ROOT/var/backups/kubefactory/etcd/$KF_RESTORE_BACKUP_ID"
 KF_RESTORE_ACTION=list restore
 grep -Fq '|invalid' "$TMP/result.log"
@@ -233,7 +239,7 @@ for backup_mode in 0700 0755 0775; do
     chown 1001:1001 "$user_backup" "$user_backup/"*
     chmod "$backup_mode" "$user_backup"
     KF_RESTORE_ACTION=list restore
-    grep -Eq '__KF_BACKUP__.*\|42\|[0-9a-f]{64}\|verified' "$TMP/result.log"
+    grep -Eq '__KF_BACKUP__.*\|[A-Za-z0-9+/=]+\|[0-9a-f]{64}\|verified' "$TMP/result.log"
     KF_RESTORE_ACTION=preflight restore
     unchanged
     restore

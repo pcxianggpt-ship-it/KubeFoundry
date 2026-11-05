@@ -55,18 +55,12 @@ kubeconfig="${root}/etc/kubernetes/admin.conf"
 action=${KF_RESTORE_ACTION:-restore}
 [[ "$action" =~ ^(list|preflight|restore|verify)$ ]] || fail "未知恢复操作"
 [ "$(id -u)" = 0 ] || fail "etcd 恢复必须在 root 执行上下文运行"
-if [ -n "${KF_RESTORE_TOOLS_DIR:-}" ]; then
-    safe_dir "$KF_RESTORE_TOOLS_DIR"
-    safe_file "$KF_RESTORE_TOOLS_DIR/yq"
-    [ -x "$KF_RESTORE_TOOLS_DIR/yq" ] || fail "受管 yq 不可执行"
-    export PATH="$KF_RESTORE_TOOLS_DIR:$PATH"
-fi
-for command in stat sha256sum yq find timeout; do
+for command in stat sha256sum find timeout; do
     command -v "$command" >/dev/null || fail "缺少工具: $command"
 done
 
 validate_backup() {
-    local id="$1" expected line actual revision
+    local id="$1" expected line actual revision status
     [[ "$id" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || return 1
     for file in "$backup_dir/$id" "$backup_dir/$id.sha256" "$backup_dir/$id.status.json"; do
         (safe_file "$file" backup) >/dev/null 2>&1 || return 1
@@ -79,12 +73,18 @@ validate_backup() {
     [[ "$expected" =~ ^[0-9a-f]{64}$ ]] && [ "$line" = "$expected  $id" ] || return 1
     actual=$(sha256sum -- "$backup_dir/$id")
     [ "${actual%% *}" = "$expected" ] || return 1
+    if [ "$action" = list ]; then
+        status=$(base64 -w0 -- "$backup_dir/$id.status.json") || return 1
+        printf '%s|%s\n' "$status" "$expected"
+        return 0
+    fi
     revision=$(yq -p=json -r '.revision' "$backup_dir/$id.status.json") || return 1
     [[ "$revision" =~ ^[1-9][0-9]{0,17}$ ]] || return 1
     printf '%s|%s\n' "$revision" "$expected"
 }
 
 if [ "$action" = list ]; then
+    command -v base64 >/dev/null || fail "缺少工具: base64"
     declare -A listed=()
     for backup_dir in "${backup_dirs[@]}"; do
         [ -e "$backup_dir" ] || [ -L "$backup_dir" ] || continue
@@ -103,6 +103,14 @@ if [ "$action" = list ]; then
     done
     exit 0
 fi
+
+if [ -n "${KF_RESTORE_TOOLS_DIR:-}" ]; then
+    safe_dir "$KF_RESTORE_TOOLS_DIR"
+    safe_file "$KF_RESTORE_TOOLS_DIR/yq"
+    [ -x "$KF_RESTORE_TOOLS_DIR/yq" ] || fail "受管 yq 不可执行"
+    export PATH="$KF_RESTORE_TOOLS_DIR:$PATH"
+fi
+command -v yq >/dev/null || fail "缺少工具: yq"
 
 # 按已校验的快照标识定位目录；旧备份保留原处，禁止猜测同名副本。
 [[ "${KF_RESTORE_BACKUP_ID:-}" =~ ^(kubefactory|kubefoundry)-etcd-[0-9]{8}T[0-9]{6}Z\.db$ ]] || fail "备份标识无效"
