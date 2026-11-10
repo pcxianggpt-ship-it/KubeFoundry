@@ -26,10 +26,13 @@ if [ "$1" = --system ]; then
     [ "${FAIL_LOAD:-0}" = 0 ] || exit 1
     awk -F= '/^net.ipv4.ip_forward[[:space:]]*=/ { gsub(/ /,"",$2); value=$2 } END { print value }' \
         "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/etc/sysctl.conf" > "${TEST_ROOT}/value"
+    cp "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/loaded-sysctl"
 else
     [ "${FAIL_READ:-0}" = 0 ] || exit 1
-    if [ "${WRONG_VALUE:-0}" = 1 ]; then echo 0
+    if [ "${WRONG_VALUE:-0}" = 1 ] || [ "${WRONG_KEY:-}" = "$2" ]; then echo 0
     elif [ "$2" = net.ipv4.ip_forward ]; then cat "${TEST_ROOT}/value"
+    elif [[ "$2" = net.ipv4.ip_local_* || "$2" = net.netfilter.nf_conntrack_tcp_be_liberal ]]; then
+        awk -F ' = ' -v key="$2" '$1 == key { gsub(/ /,"\t",$2); print $2 }' "${TEST_ROOT}/loaded-sysctl"
     else echo 1; fi
 fi
 MOCK
@@ -143,6 +146,20 @@ code=0
 bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
 [ "${code}" = 10 ]
 printf '\t nameserver\t2001:db8::53\n' > "${TEST_ROOT}/etc/resolv.conf"
+bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
+for key in net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports net.netfilter.nf_conntrack_tcp_be_liberal; do
+    code=0
+    WRONG_KEY="${key}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
+    [ "${code}" = 10 ]
+    grep -Fq "内核参数未生效: ${key}" "${TEST_ROOT}/output"
+done
+# 运行值正确但旧受管文件缺少配置时，仍需重跑环境配置步骤。
+sed -i '/^net\.ipv4\.ip_local_reserved_ports = /d' "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf"
+code=0
+bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
+[ "${code}" = 10 ]
+grep -Fq '受管配置缺少内核参数: net.ipv4.ip_local_reserved_ports' "${TEST_ROOT}/output"
+run_step
 bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
 for mode in FAIL_READ WRONG_VALUE; do
     export "${mode}=1"

@@ -36,6 +36,23 @@ for sysctl_key in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables net.bri
     [ "${sysctl_value}" = 1 ] || missing "内核参数未生效: ${sysctl_key}=${sysctl_value}，期望 1"
 done
 
+for sysctl_entry in \
+    'net.ipv4.ip_local_port_range = 1024 65535' \
+    'net.ipv4.ip_local_reserved_ports = 30000-32767' \
+    'net.netfilter.nf_conntrack_tcp_be_liberal = 1'; do
+    sysctl_key=${sysctl_entry%% = *}
+    expected_value=${sysctl_entry#* = }
+    grep -Fqx "${sysctl_entry}" /etc/sysctl.d/99-kubefactory-k8s.conf || \
+        missing "KubeFactory 受管配置缺少内核参数: ${sysctl_entry}"
+    if ! sysctl_value=$(sysctl -n "${sysctl_key}"); then
+        printf '[ERROR] 读取内核参数失败: %s\n' "${sysctl_key}" >&2
+        exit 20
+    fi
+    sysctl_value=${sysctl_value//$'\t'/ }
+    [ "${sysctl_value}" = "${expected_value}" ] || \
+        missing "内核参数未生效: ${sysctl_key}=${sysctl_value}，期望 ${expected_value}"
+done
+
 grep -qw overlay /proc/modules 2>/dev/null || missing "overlay 内核模块未加载"
 grep -qw br_netfilter /proc/modules 2>/dev/null || missing "br_netfilter 内核模块未加载"
 printf '[SUCCESS] 当前节点 Kubernetes 环境参数已就绪\n'
