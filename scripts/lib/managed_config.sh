@@ -180,6 +180,44 @@ kf_replace_managed_block() {
     mv -f "${temporary}" "${target}"
 }
 
+# 检查目标挂载点的持久化归属，区分管理员条目和平台受管条目。
+kf_nfs_fstab_state() {
+    local file="$1" source="$2" target="$3" begin="$4" end="$5"
+    _kf_validate_target "${file}" || return 1
+    if [ ! -e "${file}" ]; then
+        printf 'needs-entry\n'
+        return 0
+    fi
+    [ -f "${file}" ] && [ -r "${file}" ] || return 1
+    awk -v begin="${begin}" -v end="${end}" -v source="${source}" -v target="${target}" '
+        BEGIN { sub(/\/+$/, "", target) }
+        { marker = $0; gsub(/KubeFoundry/, "KubeFactory", marker) }
+        marker == begin { if (inside || ++blocks > 1) invalid = 1; inside = 1; next }
+        marker == end { if (!inside) invalid = 1; inside = 0; next }
+        NF && $1 !~ /^#/ {
+            mount_path = $2
+            sub(/\/+$/, "", mount_path)
+            same = $1 == source && mount_path == target && ($3 == "nfs" || $3 == "nfs4")
+            if (inside) {
+                managed++
+                if (same) matched++
+            } else if (NF >= 2 && mount_path == target) {
+                manual++
+                if (!same || manual > 1 || NF < 4) conflict = 1
+                manual_type = $3
+                manual_options = $4
+            }
+        }
+        END {
+            if (invalid || inside) exit 1
+            if (conflict) print "conflict"
+            else if (manual) print (managed ? "remove-managed" : "ready-manual"), manual_type, manual_options
+            else if (managed == 1 && matched == 1) print "ready"
+            else print "needs-entry"
+        }
+    ' "${file}"
+}
+
 # 旧格式为 origin<TAB>skip_verify；认证项追加<TAB>true，不包含凭据。
 kf_validate_external_registries() {
     local builtin_ip="${1:-}" builtin_port="${2:-5000}" line address skip_verify auth_enabled extra

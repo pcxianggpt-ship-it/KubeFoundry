@@ -239,10 +239,13 @@ describe('KubemateComponentsView', () => {
 
   it('切换外部服务器清空内部地址，输入有效 IP 后保存外部模式', async () => {
     const wrapper = await nfsView({ server_address: '10.0.0.2' });
+    expect(wrapper.find('.nfs-address-help').exists()).toBe(false);
     await wrapper.get('[data-testid="nfs-server-location"] input[value="external"]').setValue(true);
     await flushPromises();
     expect(wrapper.get('[data-testid="nfs-server-ip"]').element.value).toBe('');
     expect(wrapper.find('[data-testid="nfs-server-node"]').exists()).toBe(false);
+    expect(wrapper.get('.nfs-address-help summary').text()).toContain('如何确认 NAS 地址');
+    expect(wrapper.get('.nfs-address-help').text()).toContain('findmnt -t nfs,nfs4 -o TARGET,SOURCE,FSTYPE');
     await wrapper.get('[data-testid="nfs-server-ip"]').setValue('10.0.0.99');
     await wrapper.get('[data-testid="save-components"]').trigger('click');
     await flushPromises();

@@ -94,6 +94,19 @@
                 <el-input v-model="group.config.storage_class" data-testid="nfs-storage-class" placeholder="nfs-storage" :disabled="groupReadOnly(group)" />
               </el-form-item>
             </div>
+            <details v-if="group.config.exports_mode === 'external'" class="nfs-address-help">
+              <summary>如何确认 NAS 地址和共享目录？</summary>
+              <p>如果已有服务器挂载了 NAS，在该服务器上执行：</p>
+              <pre><code>findmnt -t nfs,nfs4 -o TARGET,SOURCE,FSTYPE</code></pre>
+              <p>例如，某台 Worker 上显示 <code>/data  10.0.0.10:/export/nfs  nfs4</code>，填入以下内容：</p>
+              <ul>
+                <li>NFS 服务器 IP：<code>10.0.0.10</code>（<code>SOURCE</code> 中的 NAS 地址）</li>
+                <li>共享目录：<code>/export/nfs</code>（<code>SOURCE</code> 中的 NAS 导出路径）</li>
+                <li>Worker 挂载目录：<code>/data</code>（<code>TARGET</code>，复用各 Worker 上相同来源的挂载时填写）</li>
+              </ul>
+              <p>如果只有初始服务器挂载了 NAS，可用它确认 NAS 来源。Worker 的挂载目录请按各 Worker 的实际情况填写。</p>
+              <p>如果还未挂载，请在 NAS 管理界面查看 NFS 共享配置，或向存储管理员确认 NAS 服务 IPv4、导出路径及集群节点访问权限。为 Worker 选择一个各节点均未占用的空目录，部署时会执行挂载。</p>
+            </details>
             <p v-if="nfsInvalid" class="form-error">启用 NFS 前，请填写完整且有效的 NFS 配置。</p>
           </el-form>
 
@@ -404,6 +417,11 @@ function isKubernetesName(value) {
 
 <style scoped>
 .component-preservation-note, .component-operation-note { color: var(--kf-muted); line-height: 1.65; }
+.nfs-address-help { color: var(--kf-muted); font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
+.nfs-address-help summary { cursor: pointer; }
+.nfs-address-help p, .nfs-address-help pre, .nfs-address-help ul { margin: .5rem 0; }
+.nfs-address-help pre { white-space: pre-wrap; }
+.nfs-address-help ul { padding-inline-start: 1.5rem; }
 .component-group__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
 .component-group__actions .el-button + .el-button { margin-left: 0; }
 .component-group__pending { margin-right: auto; color: var(--kf-muted); }
