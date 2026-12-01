@@ -130,7 +130,6 @@ fs.inotify.max_user_instances = 51200
 fs.inotify.max_user_watches = 2621440
 user.max_inotify_instances = 51200
 user.max_inotify_watches = 2621440
-net.ipv4.ip_local_port_range = 1024 65535
 net.ipv4.ip_local_reserved_ports = 30000-32767
 net.ipv4.tcp_tw_reuse = 1
 net.ipv4.tcp_fin_timeout = 10

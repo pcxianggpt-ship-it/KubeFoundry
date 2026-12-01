@@ -14,7 +14,7 @@ export TEST_ROOT
 mkdir -p "${TEST_ROOT}"/{bin,etc/systemd/system,etc/modules-load.d,etc/sysctl.d,etc/security/limits.d,etc/profile.d}
 cp "${PROJECT_ROOT}/scripts/lib/managed_config.sh" "${TEST_ROOT}/managed_config.sh"
 sed "s|/etc/|${TEST_ROOT}/etc/|g" "${PROJECT_ROOT}/scripts/steps/phase2_k8s_base/15-environment-config.sh" > "${TEST_ROOT}/step.sh"
-printf 'net.ipv4.ip_forward=0\n# user configuration\n' > "${TEST_ROOT}/etc/sysctl.conf"
+printf 'net.ipv4.ip_forward=0\nnet.ipv4.ip_local_port_range = 9000 65500\n# user configuration\n' > "${TEST_ROOT}/etc/sysctl.conf"
 cp "${TEST_ROOT}/etc/sysctl.conf" "${TEST_ROOT}/original"
 ln -s ../sysctl.conf "${TEST_ROOT}/etc/sysctl.d/99-sysctl.conf"
 for command in swapoff systemctl yum modprobe; do
@@ -26,13 +26,20 @@ if [ "$1" = --system ]; then
     [ "${FAIL_LOAD:-0}" = 0 ] || exit 1
     awk -F= '/^net.ipv4.ip_forward[[:space:]]*=/ { gsub(/ /,"",$2); value=$2 } END { print value }' \
         "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/etc/sysctl.conf" > "${TEST_ROOT}/value"
-    cp "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/loaded-sysctl"
+    cat "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf" "${TEST_ROOT}/etc/sysctl.conf" > "${TEST_ROOT}/loaded-sysctl"
 else
     [ "${FAIL_READ:-0}" = 0 ] || exit 1
-    if [ "${WRONG_VALUE:-0}" = 1 ] || [ "${WRONG_KEY:-}" = "$2" ]; then echo 0
+    [ "${FAIL_READ_KEY:-}" != "$2" ] || exit 1
+    if [ "${WRONG_VALUE:-0}" = 1 ]; then echo 0
     elif [ "$2" = net.ipv4.ip_forward ]; then cat "${TEST_ROOT}/value"
+    elif [ "$2" = net.ipv4.ip_local_reserved_ports ] && [ "${RESERVED_PORTS+x}" = x ]; then
+        printf '%s\n' "${RESERVED_PORTS}"
     elif [[ "$2" = net.ipv4.ip_local_* || "$2" = net.netfilter.nf_conntrack_tcp_be_liberal ]]; then
-        awk -F ' = ' -v key="$2" '$1 == key { gsub(/ /,"\t",$2); print $2 }' "${TEST_ROOT}/loaded-sysctl"
+        awk -F= -v key="$2" '
+            { name=$1; gsub(/[[:space:]]/, "", name) }
+            name == key { value=$2; sub(/^[[:space:]]+/, "", value); sub(/[[:space:]]+$/, "", value) }
+            END { gsub(/ /, "\t", value); print value }
+        ' "${TEST_ROOT}/loaded-sysctl"
     else echo 1; fi
 fi
 MOCK
@@ -61,6 +68,8 @@ cmp "${TEST_ROOT}/expected-profile" "${TEST_ROOT}/etc/profile.d/kubefactory-path
 printf 'nameserver 8.8.8.8\n' > "${TEST_ROOT}/expected-resolv"
 cmp "${TEST_ROOT}/expected-resolv" "${TEST_ROOT}/etc/resolv.conf"
 [ "$(cat "${TEST_ROOT}/value")" = 1 ]
+[ "$(sysctl -n net.ipv4.ip_local_port_range)" = $'9000\t65500' ]
+! grep -q '^net\.ipv4\.ip_local_port_range[[:space:]]*=' "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf"
 run_step
 cmp "${TEST_ROOT}/expected-resolv" "${TEST_ROOT}/etc/resolv.conf"
 [ "$(grep -Fc '# >>>KubeFactory sysctl>>>' "${TEST_ROOT}/etc/sysctl.conf")" = 1 ]
@@ -147,18 +156,29 @@ bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
 [ "${code}" = 10 ]
 printf '\t nameserver\t2001:db8::53\n' > "${TEST_ROOT}/etc/resolv.conf"
 bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
-for key in net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports net.netfilter.nf_conntrack_tcp_be_liberal; do
-    code=0
-    WRONG_KEY="${key}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
-    [ "${code}" = 10 ]
-    grep -Fq "内核参数未生效: ${key}" "${TEST_ROOT}/output"
+for key in net.ipv4.ip_local_port_range net.netfilter.nf_conntrack_tcp_be_liberal; do
+    FAIL_READ_KEY="${key}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
 done
-# 运行值正确但旧受管文件缺少配置时，仍需重跑环境配置步骤。
-sed -i '/^net\.ipv4\.ip_local_reserved_ports = /d' "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf"
+for reserved_ports in '30000-32767' '8080,30000-32767,40000-41000' '29999-33000' \
+    '30000-31000,31001-32767' '31001-32767,30000-31000' '30000-32766,32767'; do
+    RESERVED_PORTS="${reserved_ports}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
+done
+for scenario in '|30000' '30001-32767|30000' '30000-32766|32767' \
+    '30000-31000,31002-32767|31001'; do
+    reserved_ports=${scenario%|*}
+    expected_missing=${scenario##*|}
+    code=0
+    RESERVED_PORTS="${reserved_ports}" bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
+    [ "${code}" = 10 ]
+    grep -Fq "首个缺失端口: ${expected_missing}" "${TEST_ROOT}/output"
+done
 code=0
-bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
-[ "${code}" = 10 ]
-grep -Fq '受管配置缺少内核参数: net.ipv4.ip_local_reserved_ports' "${TEST_ROOT}/output"
+FAIL_READ_KEY=net.ipv4.ip_local_reserved_ports bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1 || code=$?
+[ "${code}" = 20 ]
+grep -Fq '读取内核参数失败: net.ipv4.ip_local_reserved_ports' "${TEST_ROOT}/output"
+# 端口项仅验证实际内核值，不要求受管文件包含指定条目。
+sed -i '/^net\.ipv4\.ip_local_reserved_ports = /d' "${TEST_ROOT}/etc/sysctl.d/99-kubefactory-k8s.conf"
+bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
 run_step
 bash "${TEST_ROOT}/verify.sh" > "${TEST_ROOT}/output" 2>&1
 for mode in FAIL_READ WRONG_VALUE; do
