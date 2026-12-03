@@ -26,6 +26,7 @@ class ComponentDeploymentIntegrationTest {
     @Autowired JobRepository jobs;
     @Autowired JobStepRepository steps;
     @Autowired ComponentDeploymentService service;
+    @Autowired ComponentInstallationStateService componentStates;
     @MockBean JobExecutor executor;
     @SpyBean InstallPlanAssembler assembler;
 
@@ -70,6 +71,65 @@ class ComponentDeploymentIntegrationTest {
         assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "kubemate").orElseThrow().getStatus()).isEqualTo("uninstalling");
         assertThatThrownBy(() -> service.start(cluster.getId(), request(cluster))).isInstanceOf(ActiveInstallerJobException.class);
         assertThat(jobs.count()).isEqualTo(1);
+    }
+
+    @Test void uninstallsOnlyOneGroupAndKeepsItsSavedConfigurationForFutureInstall() {
+        Cluster cluster = cluster();
+        String savedNfs = """
+                {"server_address":"10.0.0.10","share_path":"/srv/nfs","worker_mount_path":"/mnt/nfs",
+                 "storage_class":"nfs-storage","exports_mode":"managed"}
+                """;
+        var nfs = components.saveAndFlush(new ClusterComponent(cluster, "nfs", true, savedNfs));
+        var installed = new ClusterComponentState(cluster, "nfs");
+        installed.markInstalled("1", null);
+        states.saveAndFlush(installed);
+        // 历史组件配置中的字段可能已过时。操作 NFS 时保留该配置行。
+        var storage = components.saveAndFlush(new ClusterComponent(cluster, "storage_observability", true,
+                "{\"minio_cpu_request\":\"legacy\"}"));
+        var uninstall = new ComponentDeploymentService.Change("nfs", "uninstall", "installed", false, null, false);
+
+        long id = service.start(cluster.getId(), new ComponentDeploymentService.Request(
+                cluster.getComponentConfigVersion(), true, List.of(uninstall)));
+
+        var plan = steps.findByJobIdOrderByOrder(id);
+        assertThat(plan).extracting(JobStep::getStepKey)
+                .containsExactly("require-component-cluster-ready", "29-install-helm", "uninstall-component-nfs");
+        var stored = components.findByClusterIdAndComponentKey(cluster.getId(), "nfs").orElseThrow();
+        assertThat(stored.getId()).isEqualTo(nfs.getId());
+        assertThat(stored.isEnabled()).isFalse();
+        assertThat(stored.getConfigJson()).isEqualTo(savedNfs.trim());
+        var other = components.findByClusterIdAndComponentKey(cluster.getId(), "storage_observability").orElseThrow();
+        assertThat(other.getId()).isEqualTo(storage.getId());
+        assertThat(other.isEnabled()).isTrue();
+        assertThat(other.getConfigJson()).isEqualTo(storage.getConfigJson());
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "storage_observability")).isEmpty();
+
+        plan.forEach(JobStep::markSuccess);
+        steps.saveAllAndFlush(plan);
+        componentStates.complete(jobs.findById(id).orElseThrow(), true);
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "nfs").orElseThrow().getStatus()).isEqualTo("not_installed");
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "kubemate").orElseThrow().getStatus()).isEqualTo("installed");
+    }
+
+    @Test void reinstallsOnlyOneGroupAndLeavesOtherInstalledGroupsAlone() {
+        Cluster cluster = cluster();
+        var old = states.findByClusterIdAndComponentKey(cluster.getId(), "traefik").orElseThrow();
+        old.markFailed("PREVIOUS_FAILURE", null);
+        states.saveAndFlush(old);
+        var reinstall = new ComponentDeploymentService.Change("traefik", "reinstall", "failed", true, Map.of(), false);
+
+        long id = service.start(cluster.getId(), new ComponentDeploymentService.Request(
+                cluster.getComponentConfigVersion(), true, List.of(reinstall)));
+
+        var plan = steps.findByJobIdOrderByOrder(id);
+        assertThat(plan).extracting(JobStep::getStepKey).containsExactly("require-component-cluster-ready",
+                "29-install-helm", "uninstall-component-traefik", "30-create-namespace", "36-install-traefik");
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "traefik").orElseThrow().getStatus()).isEqualTo("reinstalling");
+        plan.forEach(JobStep::markSuccess);
+        steps.saveAllAndFlush(plan);
+        componentStates.complete(jobs.findById(id).orElseThrow(), true);
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "traefik").orElseThrow().getStatus()).isEqualTo("installed");
+        assertThat(states.findByClusterIdAndComponentKey(cluster.getId(), "kubemate").orElseThrow().getLastJobId()).isNull();
     }
     @Test void missingMediaRollsBackTargetConfigurationAndCreatesNoJob() throws Exception {
         Cluster cluster = cluster();

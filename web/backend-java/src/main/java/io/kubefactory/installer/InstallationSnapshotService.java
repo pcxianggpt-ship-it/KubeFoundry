@@ -66,7 +66,7 @@ public class InstallationSnapshotService {
         InstallationSnapshotPayload payload = withRuntimeSettings(
                 InstallationSnapshotPayload.capture(
                         cluster, nodes, componentGroups(cluster.getId()), mediaChecksums),
-                cluster, nodes).withSelectedSteps(selectedSteps);
+                cluster, nodes, true).withSelectedSteps(selectedSteps);
         savePayload(jobId, cluster, payload);
     }
 
@@ -111,18 +111,23 @@ public class InstallationSnapshotService {
 
     @Transactional(readOnly = true)
     public InstallationSnapshotPayload previewPayload(Cluster cluster, List<Node> nodes) {
+        return previewPayload(cluster, nodes, true);
+    }
+
+    @Transactional(readOnly = true)
+    public InstallationSnapshotPayload previewPayload(Cluster cluster, List<Node> nodes, boolean includeMinioSettings) {
         if (cluster == null || cluster.getId() == null) {
             throw new IllegalArgumentException("安装计划缺少集群");
         }
         return withRuntimeSettings(InstallationSnapshotPayload.capture(
-                cluster, nodes, componentGroups(cluster.getId()), java.util.Map.of()), cluster, nodes);
+                cluster, nodes, componentGroups(cluster.getId()), java.util.Map.of()), cluster, nodes, includeMinioSettings);
     }
 
     private InstallationSnapshotPayload withRuntimeSettings(
-            InstallationSnapshotPayload payload, Cluster cluster, List<Node> nodes) {
+            InstallationSnapshotPayload payload, Cluster cluster, List<Node> nodes, boolean includeMinioSettings) {
         if (settings == null) return payload;
         Map<String, String> minio = payload.componentGroups().stream()
-                .filter(group -> MinioComponentConfiguration.GROUP_KEY.equals(group.key()) && group.enabled())
+                .filter(group -> includeMinioSettings && MinioComponentConfiguration.GROUP_KEY.equals(group.key()) && group.enabled())
                 .findFirst()
                 .map(group -> MinioComponentConfiguration.environment(group.config()))
                 .orElse(Map.of());

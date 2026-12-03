@@ -34,12 +34,14 @@ async function open(wrapper) {
 }
 
 describe('统一组件部署确认', () => {
-  it('无变更不允许部署，管理模式不再单独保存或立即按组执行', async () => {
+  it('无批量变更时仍可单独操作已安装组件', async () => {
     const wrapper = await setup();
     expect(wrapper.get('[data-testid="deploy-components"]').attributes('disabled')).toBeDefined();
     expect(wrapper.text()).toContain('暂无待执行变更');
     expect(wrapper.find('[data-testid="save-components"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="uninstall-component-traefik"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="uninstall-component-traefik"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.get('[data-testid="reinstall-component-traefik"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-testid="uninstall-component-kubemate"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="group-switch-traefik"] input').element.disabled).toBe(false);
   });
 
@@ -187,5 +189,79 @@ describe('统一组件部署确认', () => {
     const wrapper = await setup({ traefik: { status } });
     expect(wrapper.get('[data-testid="group-switch-traefik"] input').element.disabled).toBe(true);
     expect(wrapper.get('[data-testid="deploy-components"]').attributes('disabled')).toBeDefined();
+  });
+});
+
+describe('单组件生命周期操作', () => {
+  it('卸载仅提交目标组件并保留数据和已保存配置', async () => {
+    const wrapper = await setup();
+    await wrapper.get('[data-testid="nfs-share-path"]').setValue('');
+    await switchGroup(wrapper, 'kubemate', true);
+    await wrapper.get('[data-testid="uninstall-component-nfs"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[aria-label="待卸载组件"]').text()).toContain('NFS 存储');
+    expect(wrapper.find('[aria-label="待部署组件"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="clear-component-data-nfs"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="cancel-component-deployment"]').trigger('click');
+    expect(deployComponents).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="nfs-share-path"]').element.value).toBe('');
+
+    await wrapper.get('[data-testid="uninstall-component-nfs"]').trigger('click');
+    deployComponents.mockResolvedValueOnce({ job_id: 101 });
+    await wrapper.get('[data-testid="confirm-component-deployment"]').trigger('click');
+    await flushPromises();
+    expect(deployComponents).toHaveBeenCalledExactlyOnceWith(42, {
+      configuration_version: 7, confirmed: true,
+      changes: [{ key: 'nfs', action: 'uninstall', expected_status: 'installed', enabled: false, config: null, clear_data: false }]
+    });
+    expect(updateComponents).not.toHaveBeenCalled();
+    expect(wrapper.emitted('job-created')[0][0]).toMatchObject({ job_id: 101, preserve_drafts: true });
+
+    listComponents.mockResolvedValueOnce({ configurationVersion: 8, groups: baseline.map(group =>
+      group.key === 'nfs' ? { ...group, enabled: false, status: 'not_installed' } : group) });
+    await wrapper.setProps({ refreshVersion: 1 });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="group-switch-kubemate"] input').element.checked).toBe(true);
+    expect(wrapper.get('[data-testid="group-switch-nfs"] input').element.checked).toBe(false);
+    expect(wrapper.find('[data-testid="uninstall-component-nfs"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="deploy-components"]').text()).toContain('1 项变更');
+    await open(wrapper);
+    deployComponents.mockResolvedValueOnce({ job_id: 102 });
+    await wrapper.get('[data-testid="confirm-component-deployment"]').trigger('click');
+    expect(deployComponents.mock.lastCall[1].configuration_version).toBe(8);
+  });
+
+  it('重装只校验并应用目标配置，单项请求始终保留数据', async () => {
+    const wrapper = await setup();
+    await switchGroup(wrapper, 'redis_sentinel', true);
+    await wrapper.get('[data-testid="nfs-share-path"]').setValue('');
+    expect(wrapper.get('[data-testid="reinstall-component-nfs"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="nfs-share-path"]').setValue('/srv/updated-nfs');
+    expect(wrapper.get('[data-testid="deploy-components"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="reinstall-component-nfs"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[aria-label="待重装组件"]').text()).toContain('配置已修改');
+    expect(wrapper.find('[aria-label="待卸载组件"]').exists()).toBe(false);
+    deployComponents.mockResolvedValueOnce({ job_id: 103 });
+    wrapper.findComponent(ComponentDeploymentDialog).vm.$emit('confirm', { nfs: true });
+    await flushPromises();
+    expect(deployComponents.mock.lastCall[1].changes).toEqual([
+      { key: 'nfs', action: 'reinstall', expected_status: 'installed', enabled: true,
+        config: { ...baseline[2].config, share_path: '/srv/updated-nfs' }, clear_data: false }
+    ]);
+  });
+
+  it('执行失败仍可重试，遇到 409 须刷新后重新确认', async () => {
+    const wrapper = await setup({ traefik: { status: 'failed', enabled: false } });
+    await wrapper.get('[data-testid="reinstall-component-traefik"]').trigger('click');
+    deployComponents.mockRejectedValueOnce(Object.assign(new Error('组件状态已变化'), { status: 409 }));
+    expect(wrapper.find('[data-testid="clear-component-data-traefik"]').exists()).toBe(false);
+    wrapper.findComponent(ComponentDeploymentDialog).vm.$emit('confirm', { traefik: true });
+    await flushPromises();
+    expect(deployComponents.mock.lastCall[1].changes[0]).toMatchObject({ key: 'traefik', expected_status: 'failed', enabled: true, clear_data: false });
+    expect(wrapper.text()).toContain('请取消并刷新页面后重新确认');
+    expect(wrapper.get('[data-testid="confirm-component-deployment"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="confirm-component-deployment"]').trigger('click');
+    expect(deployComponents).toHaveBeenCalledTimes(1);
   });
 });

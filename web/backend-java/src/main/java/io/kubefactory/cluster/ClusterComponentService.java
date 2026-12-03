@@ -75,16 +75,6 @@ public class ClusterComponentService {
 
     @Transactional
     public ComponentsResponse replace(long clusterId, ComponentsRequest request) {
-        return replaceInternal(clusterId, request, Set.of());
-    }
-
-    /** 仅由组件部署准入事务调用。 */
-    @Transactional
-    public ComponentsResponse replaceForDeployment(long clusterId, ComponentsRequest request, Set<String> groups) {
-        return replaceInternal(clusterId, request, Set.copyOf(groups));
-    }
-
-    private ComponentsResponse replaceInternal(long clusterId, ComponentsRequest request, Set<String> deploymentGroups) {
         Cluster cluster = requireCluster(clusterId);
         admission.requireNoActiveInstallerJob(clusterId);
         if (request == null) throw invalid("请求体不能为空");
@@ -118,7 +108,7 @@ public class ClusterComponentService {
             String config = validateConfig(clusterId, definition, group.config(), group.enabled());
             ClusterComponentState state = states.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
             ClusterComponent old = components.findByClusterIdAndComponentKey(clusterId, definition.key()).orElse(null);
-            if (!deploymentGroups.contains(definition.key()) && state != null && (ClusterComponentState.INSTALLED.equals(state.getStatus())
+            if (state != null && (ClusterComponentState.INSTALLED.equals(state.getStatus())
                     || ClusterComponentState.INSTALLING.equals(state.getStatus())
                     || ClusterComponentState.UNINSTALLING.equals(state.getStatus())
                     || ClusterComponentState.REINSTALLING.equals(state.getStatus()))
@@ -146,6 +136,35 @@ public class ClusterComponentService {
             cluster.markComponentConfigurationChanged();
         }
         return list(clusterId);
+    }
+
+    /** 更新组件部署准入事务已校验的组件组。卸载省略配置时保留已保存的值。 */
+    @Transactional
+    public void updateForDeployment(long clusterId, List<GroupRequest> groups) {
+        Cluster cluster = requireCluster(clusterId);
+        Map<String, ClusterComponent> configured = components.findByClusterIdOrderByComponentKey(clusterId).stream()
+                .collect(Collectors.toMap(ClusterComponent::getComponentKey, component -> component));
+        boolean modified = false;
+        for (GroupRequest group : groups) {
+            ClusterComponent component = configured.get(group.key());
+            String config = !group.enabled() && group.config() == null
+                    ? (component == null ? "{}" : component.getConfigJson())
+                    : validateConfig(clusterId, KubemateComponentCatalog.find(group.key()), group.config(), group.enabled());
+            if (component == null) {
+                configured.put(group.key(), components.save(new ClusterComponent(cluster, group.key(), group.enabled(), config)));
+                modified = true;
+            } else if (component.isEnabled() != group.enabled()
+                    || !parseConfig(component.getConfigJson()).equals(parseConfig(config))) {
+                component.setEnabled(group.enabled());
+                component.setConfigJson(config);
+                modified = true;
+            }
+            if (!states.existsByClusterIdAndComponentKey(clusterId, group.key())) {
+                states.save(new ClusterComponentState(cluster, group.key()));
+            }
+        }
+        cluster.updateKubemateEnabled(configured.values().stream().anyMatch(ClusterComponent::isEnabled));
+        if (modified) cluster.markComponentConfigurationChanged();
     }
 
     private boolean configurationChanged(long clusterId, Map<String, GroupRequest> values) {

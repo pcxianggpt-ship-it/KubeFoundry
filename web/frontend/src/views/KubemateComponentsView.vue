@@ -4,7 +4,7 @@
       <div>
         <p class="section-kicker">{{ management ? 'Kubemate 组件' : '03 / Kubemate 组件' }}</p>
         <h2>{{ management ? '组件配置与部署' : 'Kubemate 组件配置' }}</h2>
-        <p class="component-stage-intro">{{ management ? '启用组件进行部署，关闭组件进行卸载；修改已安装组件的配置或勾选重装后，统一确认部署。' : '选择要在 Kubernetes 基础安装后部署的组件组。' }}</p>
+        <p class="component-stage-intro">{{ management ? '可在卡片上单独卸载或重装组件，也可通过顶部「部署」提交多项变更。' : '选择要在 Kubernetes 基础安装后部署的组件组。' }}</p>
       </div>
       <el-button
         v-if="!management"
@@ -16,7 +16,7 @@
         @click="save"
       >保存并下一步</el-button>
       <el-button v-else data-testid="deploy-components" type="primary" :icon="Check"
-        :disabled="deploymentBlocked || !pendingChanges.length || nfsInvalid || minioInvalid || redisInvalid"
+        :disabled="deploymentBlocked || dialogVisible || !pendingChanges.length || batchConfigurationInvalid"
         :loading="operationPending" @click="openDeployment">部署<span v-if="pendingChanges.length">（{{ pendingChanges.length }} 项变更）</span></el-button>
     </div>
 
@@ -24,7 +24,7 @@
 
     <section v-else-if="errorMessage" class="inline-error" role="alert">
       <span>{{ errorMessage }}</span>
-      <el-button :icon="Refresh" @click="load">重新加载</el-button>
+      <el-button :icon="Refresh" @click="load(true)">重新加载</el-button>
     </section>
 
     <template v-else>
@@ -37,6 +37,7 @@
         :closable="false"
       >安装任务进行中或集群已安装，组件配置当前只读。</el-alert>
       <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon role="alert" />
+      <el-alert v-if="draftWarning" :title="draftWarning" type="warning" :closable="false" show-icon />
       <p v-if="management" class="component-preservation-note">默认保留数据。部署前会分别列出待部署、待卸载及待重装组件，确认后才保存配置并执行。</p>
       <p v-if="management && !pendingChanges.length" class="component-preservation-note" role="status">组件配置与当前部署一致，暂无待执行变更。</p>
 
@@ -124,16 +125,25 @@
           <div v-if="management" class="component-group__actions">
             <span class="component-group__pending" role="status">{{ operationLabel(actionFor(group)) }}<span v-if="configChanged(group) && actionFor(group) === 'reinstall'"> · 配置已修改</span></span>
             <el-checkbox v-if="['installed', 'failed'].includes(group.status) && group.enabled" :model-value="requestedReinstalls.includes(group.key)"
-              :data-testid="`request-reinstall-${group.key}`" :disabled="groupSelectionReadOnly(group)" @change="value => requestReinstall(group.key, value)">重装此组件</el-checkbox>
+              :data-testid="`request-reinstall-${group.key}`" :disabled="groupSelectionReadOnly(group)" @change="value => requestReinstall(group.key, value)">加入批量重装</el-checkbox>
             <span v-if="group.key === 'redis_sentinel' && ['installed', 'failed'].includes(group.status)" class="component-operation-note">已部署 Redis 的密码保持不变。</span>
             <span v-if="['installing', 'uninstalling', 'reinstalling'].includes(group.status)" role="status">组件任务正在执行，请在任务页查看进度。</span>
+            <template v-if="supportsLifecycle(group)">
+              <el-button size="small" type="danger" plain :data-testid="`uninstall-component-${group.key}`"
+                :aria-label="`卸载 ${group.name}`" :disabled="deploymentBlocked || groupSelectionReadOnly(group)"
+                @click="openGroupOperation(group, 'uninstall')">卸载</el-button>
+              <el-button size="small" :data-testid="`reinstall-component-${group.key}`"
+                :aria-label="`重装 ${group.name}`" :disabled="deploymentBlocked || groupSelectionReadOnly(group) || invalidReinstallConfig(group)"
+                @click="openGroupOperation(group, 'reinstall')">重装</el-button>
+            </template>
           </div>
         </li>
       </ul>
     </template>
 
     <ComponentDeploymentDialog v-if="management" v-model="dialogVisible" :changes="confirmedChanges" :pending="operationPending"
-      :disabled="busy || operationAccepted" :error="operationError" @confirm="confirmDeployment" />
+      :single-action="singleAction" :disabled="busy || operationAccepted" :conflict="operationConflict"
+      :error="operationError" @confirm="confirmDeployment" />
   </section>
 </template>
 
@@ -154,7 +164,8 @@ const props = defineProps({
   kubernetesWorkDir: { type: String, default: '/data/k8s_install' },
   locked: Boolean,
   management: Boolean,
-  busy: Boolean
+  busy: Boolean,
+  refreshVersion: Number
 });
 const emit = defineEmits(['next', 'saved', 'job-created']);
 const groups = ref([]);
@@ -162,14 +173,17 @@ const loading = ref(true);
 const saving = ref(false);
 const errorMessage = ref('');
 const saveError = ref('');
+const draftWarning = ref('');
 const savedConfiguration = ref({});
 const dialogVisible = ref(false);
 const configurationVersion = ref(null);
 const confirmedChanges = ref([]);
+const singleAction = ref('');
 const requestedReinstalls = ref([]);
 const operationPending = ref(false);
 const operationAccepted = ref(false);
 const operationError = ref('');
+const operationConflict = ref(false);
 const nodes = ref([]);
 const nodesLoading = ref(false);
 const nodesError = ref('');
@@ -190,11 +204,7 @@ const pendingChanges = computed(() => groups.value.filter(group => actionFor(gro
 const nfsGroup = computed(() => groups.value.find((group) => group.key === 'nfs'));
 const nfsInvalid = computed(() => {
   const group = nfsGroup.value;
-  if (!group?.enabled || !requiresConfiguration(group)) return false;
-  const config = group.config || {};
-  return invalidNfsConfig(config)
-    || (config.exports_mode === 'managed' && (nodesLoading.value || Boolean(nodesError.value)
-      || !selectableNodes.value.some(node => node.ip === config.server_address)));
+  return Boolean(group?.enabled && requiresConfiguration(group) && invalidReinstallConfig(group));
 });
 const minioGroup = computed(() => groups.value.find((group) => group.key === 'storage_observability'));
 const minioErrors = computed(() => minioGroup.value?.enabled && requiresConfiguration(minioGroup.value)
@@ -202,12 +212,16 @@ const minioErrors = computed(() => minioGroup.value?.enabled && requiresConfigur
 const minioInvalid = computed(() => Object.keys(minioErrors.value).length > 0);
 const redisInvalid = computed(() => groups.value.some(group => group.key === 'redis_sentinel'
   && group.enabled && requiresConfiguration(group) && Boolean(redisPasswordError(group.config))));
+const batchConfigurationInvalid = computed(() => nfsInvalid.value || minioInvalid.value || redisInvalid.value);
 
-onMounted(load);
-watch(() => props.clusterId, load);
+onMounted(() => load());
+watch(() => props.clusterId, () => load());
+watch(() => props.refreshVersion, () => { if (!operationPending.value) load(true); });
 onBeforeUnmount(() => { loadSequence++; nodesSequence++; operationSequence++; });
 
-async function load() {
+async function load(preserveDrafts = false) {
+  const previousConfiguration = savedConfiguration.value;
+  const drafts = new Map(preserveDrafts ? groups.value.filter(groupDirty).map(group => [group.key, group]) : []);
   const sequence = ++loadSequence;
   loading.value = true;
   errorMessage.value = '';
@@ -218,18 +232,35 @@ async function load() {
   operationAccepted.value = false;
   dialogVisible.value = false;
   confirmedChanges.value = [];
-  requestedReinstalls.value = [];
+  singleAction.value = '';
+  if (!preserveDrafts) requestedReinstalls.value = [];
   operationError.value = '';
+  operationConflict.value = false;
+  draftWarning.value = '';
   configurationVersion.value = null;
   const targetCluster = props.clusterId;
   const nodeLoad = loadNodes();
   try {
     const payload = await listComponents(targetCluster);
     if (sequence === loadSequence) {
-      groups.value = (payload?.groups || []).map(normalizeGroup);
       configurationVersion.value = Number.isSafeInteger(payload?.configurationVersion) ? payload.configurationVersion : null;
       if (props.management && configurationVersion.value == null) throw new Error('组件配置版本缺失，请重新加载后再部署。');
+      groups.value = (payload?.groups || []).map(normalizeGroup);
       rememberConfiguration();
+      const conflicts = [];
+      for (const group of groups.value) {
+        const draft = drafts.get(group.key);
+        if (!draft) continue;
+        if (draft.status !== group.status || previousConfiguration[group.key] !== savedConfiguration.value[group.key]) {
+          conflicts.push(group.name);
+          continue;
+        }
+        group.enabled = draft.enabled;
+        group.config = draft.config;
+      }
+      if (conflicts.length) draftWarning.value = `${conflicts.join('、')} 的配置或状态有变化，已加载最新信息，请重新核对。`;
+      requestedReinstalls.value = requestedReinstalls.value.filter(key => groups.value.some(group =>
+        group.key === key && supportsLifecycle(group) && previousConfiguration[key] === savedConfiguration.value[key]));
     }
   } catch (error) {
     if (sequence === loadSequence) errorMessage.value = safeErrorMessage(error, '组件配置加载失败，请重新加载。');
@@ -338,21 +369,56 @@ function requestReinstall(key, selected) {
     : requestedReinstalls.value.filter(value => value !== key);
 }
 function requiresConfiguration(group) { return !props.management || ['install', 'reinstall'].includes(actionFor(group)); }
+function supportsLifecycle(group) { return group.available && ['installed', 'failed'].includes(group.status); }
+
+function invalidReinstallConfig(group) {
+  const config = group.config;
+  if (group.key === 'nfs') {
+    return invalidNfsConfig(config)
+      || (config.exports_mode === 'managed' && (nodesLoading.value || Boolean(nodesError.value)
+        || !selectableNodes.value.some(node => node.ip === config.server_address)));
+  }
+  if (group.key === 'storage_observability') return Object.keys(minioConfigErrors(config)).length > 0;
+  if (group.key === 'redis_sentinel') return Boolean(redisPasswordError(config));
+  return false;
+}
+
 function openDeployment() {
-  if (!props.management || deploymentBlocked.value || !pendingChanges.value.length || nfsInvalid.value || minioInvalid.value || redisInvalid.value) return;
-  confirmedChanges.value = JSON.parse(JSON.stringify(pendingChanges.value));
+  if (!props.management || deploymentBlocked.value || dialogVisible.value || !pendingChanges.value.length || batchConfigurationInvalid.value) return;
+  openConfirmation(pendingChanges.value);
+}
+
+function openGroupOperation(group, action) {
+  if (!props.management || deploymentBlocked.value || groupSelectionReadOnly(group) || !supportsLifecycle(group)) return;
+  const reinstall = action === 'reinstall';
+  if (reinstall && invalidReinstallConfig(group)) return;
+  openConfirmation([{
+    key: group.key, name: group.name, action, expected_status: group.status, enabled: reinstall,
+    config: reinstall ? configurationForSave({ ...group, enabled: true }) : null,
+    config_changed: reinstall && configChanged(group)
+  }], action);
+}
+
+function openConfirmation(changes, action = '') {
+  confirmedChanges.value = JSON.parse(JSON.stringify(changes));
+  singleAction.value = action;
   operationError.value = '';
+  operationConflict.value = false;
   dialogVisible.value = true;
 }
+
 async function confirmDeployment(clearFlags) {
   if (!props.management || !dialogVisible.value || deploymentBlocked.value || !confirmedChanges.value.length
-      || nfsInvalid.value || minioInvalid.value || redisInvalid.value) return;
+      || operationConflict.value || (!singleAction.value && batchConfigurationInvalid.value)) return;
+  const directAction = singleAction.value;
+  const target = directAction && groups.value.find(group => group.key === confirmedChanges.value[0].key);
+  if (directAction === 'reinstall' && invalidReinstallConfig(target)) return;
   const sequence = ++operationSequence;
   const targetCluster = props.clusterId;
   const data = { configuration_version: configurationVersion.value, confirmed: true,
     changes: confirmedChanges.value.map(({ key, action, expected_status, enabled, config }) => ({
       key, action, expected_status, enabled, config,
-      clear_data: action !== 'install' && !dataClearRestriction(key) && Boolean(clearFlags[key])
+      clear_data: !directAction && action !== 'install' && !dataClearRestriction(key) && Boolean(clearFlags[key])
     })) };
   operationPending.value = true;
   operationError.value = '';
@@ -360,13 +426,27 @@ async function confirmDeployment(clearFlags) {
     const accepted = await deployComponents(targetCluster, data);
     if (sequence !== operationSequence) return;
     if (!accepted?.job_id) throw new Error('任务响应缺少任务编号，请刷新任务列表确认。');
+    const preserveDrafts = Boolean(target && groups.value.some(group => group.key !== target.key
+      && (groupDirty(group) || requestedReinstalls.value.includes(group.key))));
+    if (preserveDrafts) {
+      const { enabled, config } = confirmedChanges.value[0];
+      Object.assign(target, normalizeGroup({ ...target, enabled,
+        config: config ?? JSON.parse(savedConfiguration.value[target.key]).config,
+        status: directAction === 'reinstall' ? 'reinstalling' : 'uninstalling' }));
+      savedConfiguration.value[target.key] = fingerprint(target);
+      requestReinstall(target.key, false);
+    } else {
+      groups.value.filter(group => group.key === 'redis_sentinel').forEach(group => { group.config.password = ''; });
+    }
     operationAccepted.value = true;
     dialogVisible.value = false;
     confirmedChanges.value = [];
-    groups.value.filter(group => group.key === 'redis_sentinel').forEach(group => { group.config.password = ''; });
-    emit('job-created', { ...accepted, cluster_id: targetCluster });
+    emit('job-created', { ...accepted, cluster_id: targetCluster, ...(preserveDrafts && { preserve_drafts: true }) });
   } catch (error) {
-    if (sequence === operationSequence) operationError.value = safeErrorMessage(error, '组件任务创建失败，请刷新后重试。');
+    if (sequence === operationSequence) {
+      operationConflict.value = error.status === 409;
+      operationError.value = safeErrorMessage(error, '组件任务创建失败，请刷新后重试。');
+    }
   } finally {
     if (sequence === operationSequence) operationPending.value = false;
   }

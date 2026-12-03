@@ -60,19 +60,18 @@ public class ComponentDeploymentService {
             }
             List<Node> configured = InstallationNodes.normalize(nodes.findByClusterIdOrderById(clusterId));
             InstallationGate.requireSuccessfulNodeTests(cluster, configured);
-            Set<String> changed = new LinkedHashSet<>();
-            request.changes().forEach(change -> changed.add(change.key()));
-            components.replaceForDeployment(clusterId, new ClusterComponentService.ComponentsRequest(
-                    request.changes().stream().map(change -> new ClusterComponentService.GroupRequest(
-                            change.key(), change.enabled(), change.config())).toList()), changed);
-            InstallationSnapshotPayload snapshot = snapshots.previewPayload(cluster, configured);
+            components.updateForDeployment(clusterId, request.changes().stream()
+                    .map(change -> new ClusterComponentService.GroupRequest(change.key(), change.enabled(), change.config()))
+                    .toList());
             Set<String> install = new LinkedHashSet<>();
             Set<String> reinstall = new LinkedHashSet<>();
             for (Change change : request.changes()) {
                 if (!"uninstall".equals(change.action())) install.add(change.key());
                 if ("reinstall".equals(change.action())) reinstall.add(change.key());
             }
-            if (install.contains("storage_observability")) MinioInstallationAdmission.requireEnoughWorkers(snapshot);
+            boolean installingStorage = install.contains(MinioComponentConfiguration.GROUP_KEY);
+            InstallationSnapshotPayload snapshot = snapshots.previewPayload(cluster, configured, installingStorage);
+            if (installingStorage) MinioInstallationAdmission.requireEnoughWorkers(snapshot);
             List<InstallStep> planSteps = new ArrayList<>();
             var root = media.projectRoot();
             planSteps.add(ComponentInstallService.readinessStep(root));

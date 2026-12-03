@@ -66,6 +66,23 @@ describe('ComponentManagementView', () => {
     wrapper.unmount();
   });
 
+  it('单项任务受理后保留包含草稿的编辑器，并在任务结束后原地刷新', async () => {
+    const { router, wrapper } = await mountView();
+    const editor = wrapper.findComponent(KubemateComponentsView);
+    editor.vm.$emit('job-created', { job_id: 71, status: 'pending', cluster_id: '42', preserve_drafts: true });
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe('component-management');
+    expect(editor.props('busy')).toBe(true);
+    expect(wrapper.get('[data-testid="active-component-job"]').attributes('href')).toBe('/cluster-install/42/jobs/71');
+    expect(wrapper.get('[data-testid="active-component-job"]').attributes('target')).toBe('_blank');
+
+    listJobs.mockResolvedValueOnce({ items: [{ id: 71, job_type: 'component_deploy', status: 'success' }] });
+    await wrapper.get('[data-testid="refresh-component-management"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent(KubemateComponentsView).vm).toBe(editor.vm);
+    expect(editor.props()).toMatchObject({ busy: false, refreshVersion: 1 });
+  });
+
   it('切换集群后忽略迟到响应和旧集群创建的任务', async () => {
     let rejectOld;
     getCluster.mockImplementation(id => id === '42'
