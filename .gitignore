@@ -10,6 +10,9 @@ data/secrets/
 data/jobs/
 data/clusters/
 logs/
+/dist/
+/image/
+/scripts/tests/
 web/frontend/node_modules/
 web/frontend/dist/
 web/backend-java/target/

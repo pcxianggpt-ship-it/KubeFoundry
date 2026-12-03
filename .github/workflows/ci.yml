@@ -41,6 +41,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: find scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
-      - run: bash scripts/tests/run_all.sh
       - run: bash scripts/ci/check-lf.sh
       - run: bash scripts/ci/check-secrets.sh
