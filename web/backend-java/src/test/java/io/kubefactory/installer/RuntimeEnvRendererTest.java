@@ -80,14 +80,16 @@ class RuntimeEnvRendererTest {
                 "minio_cpu_request", "500m",
                 "minio_cpu_limit", "2",
                 "minio_memory_request", "1Gi",
-                "minio_memory_limit", "4Gi"), Map.of());
+                "minio_memory_limit", "4Gi",
+                "loki_retention_days", "14"), Map.of());
 
         String rendered = new RuntimeEnvRenderer().render(cluster, List.of(node), node, settings);
 
         assertThat(rendered).contains(
                 "export KF_MINIO_PVC_SIZE='20Gi'",
                 "export KF_MINIO_CPU_REQUEST='500m'",
-                "export KF_MINIO_MEMORY_LIMIT='4Gi'")
+                "export KF_MINIO_MEMORY_LIMIT='4Gi'",
+                "export KF_LOKI_RETENTION_DAYS='14'")
                 .doesNotContainIgnoringCase("credential")
                 .doesNotContainIgnoringCase("secret");
     }

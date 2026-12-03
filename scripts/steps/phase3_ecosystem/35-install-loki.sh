@@ -15,6 +15,14 @@ chart_file="${resource_dir}/loki-5.45.0.tgz"
     exit 1
 }
 values_file="${resource_dir}/values.yaml"
+loki_retention_args=()
+if [ -n "${KF_LOKI_RETENTION_DAYS:-}" ]; then
+    if [[ ! "${KF_LOKI_RETENTION_DAYS}" =~ ^[1-9][0-9]{0,5}$ ]] || (( KF_LOKI_RETENTION_DAYS > 106751 )); then
+        log_error "Loki 日志保留天数必须为 1 至 106751 之间的整数"
+        exit 1
+    fi
+    loki_retention_args=(--set-string "loki.limits_config.retention_period=$(( KF_LOKI_RETENTION_DAYS * 24 ))h")
+fi
 required_images=(
     registry:5000/grafana/loki:2.9.4
     registry:5000/grafana/loki-canary:2.9.4
@@ -67,7 +75,7 @@ if [ -f "${values_file}" ]; then
         --set "loki.commonConfig.replication_factor=${loki_replicas}" \
         --set 'sidecar.image.repository=registry:5000/ghcr.io/kiwigrid/k8s-sidecar' \
         --set 'loki.storage.s3.endpoint=kubemate-minio-hl:9000' \
-        --set 'memberlist.service.publishNotReadyAddresses=true'
+        --set 'memberlist.service.publishNotReadyAddresses=true' "${loki_retention_args[@]}"
 else
     phase3_helm_upgrade loki kubemate-system "${chart_file}" -f "${loki_secret_values}" \
         --set "read.replicas=${loki_replicas}" \
@@ -76,7 +84,7 @@ else
         --set "loki.commonConfig.replication_factor=${loki_replicas}" \
         --set 'sidecar.image.repository=registry:5000/ghcr.io/kiwigrid/k8s-sidecar' \
         --set 'loki.storage.s3.endpoint=kubemate-minio-hl:9000' \
-        --set 'memberlist.service.publishNotReadyAddresses=true'
+        --set 'memberlist.service.publishNotReadyAddresses=true' "${loki_retention_args[@]}"
 fi
 deployments=$(kubectl get deployment --namespace kubemate-system --no-headers 2>/dev/null \
     | awk '$1 ~ /loki/ { print $1 }')

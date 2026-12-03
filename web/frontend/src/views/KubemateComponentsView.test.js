@@ -167,7 +167,7 @@ describe('KubemateComponentsView', () => {
       groups: expect.arrayContaining([
         expect.objectContaining({ key: 'storage_observability', enabled: true, config: expect.objectContaining({
           minio_pvc_size: '10Gi', minio_cpu_request: '250m', minio_cpu_limit: '2',
-          minio_memory_request: '512Mi', minio_memory_limit: '4Gi'
+          minio_memory_request: '512Mi', minio_memory_limit: '4Gi', loki_retention_days: '7'
         }) })
       ])
     }));
@@ -186,6 +186,28 @@ describe('KubemateComponentsView', () => {
     await wrapper.get('[data-testid="minio-cpu-request"]').setValue('3');
     await wrapper.vm.$nextTick();
     expect(wrapper.get('[data-testid="save-components"]').attributes('disabled')).toBeDefined();
+  });
+
+  it('校验并保存 Loki 日志保留天数', async () => {
+    const wrapper = mount(KubemateComponentsView, {
+      props: { clusterId: 42 },
+      global: { plugins: [ElementPlus] }
+    });
+    await flushPromises();
+
+    const days = wrapper.get('[data-testid="loki-retention-days"]');
+    const save = wrapper.get('[data-testid="save-components"]');
+    expect(days.element.value).toBe('7');
+    for (const invalid of ['', '0', '1.5', '106752']) {
+      await days.setValue(invalid);
+      expect(save.attributes('disabled')).toBeDefined();
+    }
+    await days.setValue('14');
+    expect(save.attributes('disabled')).toBeUndefined();
+    await save.trigger('click');
+    await flushPromises();
+    const group = updateComponents.mock.calls[0][1].groups.find(item => item.key === 'storage_observability');
+    expect(group.config.loki_retention_days).toBe('14');
   });
 
   it('启用 NFS 后要求完整配置', async () => {

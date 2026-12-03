@@ -41,6 +41,7 @@ public class RuntimeEnvRenderer {
         values.put("KF_K8S_VERSION", cluster.getKubernetesVersion());
         values.put("KF_KUBECONFIG", "/etc/kubernetes/admin.conf");
         values.put("KF_KUBELET_ROOT", settings.kubeletRoot());
+        values.put("KF_LOKI_RETENTION_DAYS", settings.envValue("loki_retention_days"));
         values.put("KF_MINIO_CPU_LIMIT", settings.envValue("minio_cpu_limit"));
         values.put("KF_MINIO_CPU_REQUEST", settings.envValue("minio_cpu_request"));
         values.put("KF_MINIO_MEMORY_LIMIT", settings.envValue("minio_memory_limit"));

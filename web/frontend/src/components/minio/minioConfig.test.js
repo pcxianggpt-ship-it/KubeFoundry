@@ -9,7 +9,8 @@ describe('MinIO resource configuration', () => {
       minio_cpu_request: '250m',
       minio_cpu_limit: '2',
       minio_memory_request: '512Mi',
-      minio_memory_limit: '4Gi'
+      minio_memory_limit: '4Gi',
+      loki_retention_days: '7'
     });
     expect(minioConfigErrors()).toEqual({});
   });

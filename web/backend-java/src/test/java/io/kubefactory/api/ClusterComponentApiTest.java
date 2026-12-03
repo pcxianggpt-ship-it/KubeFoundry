@@ -171,15 +171,29 @@ class ClusterComponentApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.groups[3].config.minio_pvc_size").value("10Gi"))
                 .andExpect(jsonPath("$.groups[3].config.minio_cpu_request").value("250m"))
-                .andExpect(jsonPath("$.groups[3].config.minio_memory_limit").value("4Gi"));
+                .andExpect(jsonPath("$.groups[3].config.minio_memory_limit").value("4Gi"))
+                .andExpect(jsonPath("$.groups[3].config.loki_retention_days").value("7"));
 
         String valid = "{\"minio_pvc_size\":\"20Gi\",\"minio_cpu_request\":\"500m\","
                 + "\"minio_cpu_limit\":\"2\",\"minio_memory_request\":\"1Gi\","
-                + "\"minio_memory_limit\":\"4Gi\"}";
+                + "\"minio_memory_limit\":\"4Gi\",\"loki_retention_days\":\"14\"}";
         mvc.perform(put("/api/clusters/{id}/components", clusterId).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groups\":[{\"key\":\"storage_observability\",\"enabled\":true,\"config\":" + valid + "}]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.groups[3].config.minio_pvc_size").value("20Gi"));
+                .andExpect(jsonPath("$.groups[3].config.minio_pvc_size").value("20Gi"))
+                .andExpect(jsonPath("$.groups[3].config.loki_retention_days").value("14"));
+
+        mvc.perform(get("/api/clusters/{id}/components", clusterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[3].config.loki_retention_days").value("14"));
+
+        for (String invalidDays : List.of("0", "1.5", "106752")) {
+            mvc.perform(put("/api/clusters/{id}/components", clusterId).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"groups\":[{\"key\":\"storage_observability\",\"enabled\":true,"
+                                    + "\"config\":{\"loki_retention_days\":\"" + invalidDays + "\"}}]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMPONENT_CONFIG_INVALID"));
+        }
 
         mvc.perform(put("/api/clusters/{id}/components", clusterId).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groups\":[{\"key\":\"storage_observability\",\"enabled\":true,\"config\":{\"unknown\":\"1\"}}]}"))

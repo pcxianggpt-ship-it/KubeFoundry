@@ -127,7 +127,7 @@ class InstallationSnapshotServiceTest {
                 cluster, "storage_observability", true,
                 "{\"minio_pvc_size\":\"20Gi\",\"minio_cpu_request\":\"500m\","
                         + "\"minio_cpu_limit\":\"2\",\"minio_memory_request\":\"1Gi\","
-                        + "\"minio_memory_limit\":\"4Gi\"}")));
+                        + "\"minio_memory_limit\":\"4Gi\",\"loki_retention_days\":\"14\"}")));
         ClusterSettingsService settings = mock(ClusterSettingsService.class);
         when(settings.runtimeSettings(cluster, worker)).thenReturn(
                 new RuntimeSettings(Map.of("k8s_home", "/data/k8s"), Map.of(), Map.of()));
@@ -142,6 +142,7 @@ class InstallationSnapshotServiceTest {
         assertThat(payload.runtimeSettings().get(11L).env())
                 .containsEntry("minio_pvc_size", "20Gi")
                 .containsEntry("minio_cpu_request", "500m")
+                .containsEntry("loki_retention_days", "14")
                 .doesNotContainKeys("password", "secret", "credential");
     }
 

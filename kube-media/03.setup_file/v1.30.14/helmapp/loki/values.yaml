@@ -20,10 +20,17 @@ write:
     volumeClaimsEnabled: false
 backend:
   persistence:
-    # -- Enable volume claims in pod spec
-    volumeClaimsEnabled: false
+    # 持久化 Compactor 的待删除标记，避免 Pod 重建后丢失。
+    volumeClaimsEnabled: true
+    storageClass: openebs-hostpath
 loki:
   auth_enabled: false
+  limits_config:
+    retention_period: 168h
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+    working_directory: /var/loki/compactor
   storage:
     bucketNames:
       chunks: chunks

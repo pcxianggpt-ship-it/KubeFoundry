@@ -16,6 +16,11 @@
       <el-form-item label="内存 limit" required :error="errors.minio_memory_limit">
         <el-input v-model="config.minio_memory_limit" data-testid="minio-memory-limit" placeholder="例如 4Gi" :disabled="disabled" />
       </el-form-item>
+      <el-form-item label="Loki 日志保留天数" required :error="errors.loki_retention_days">
+        <el-input v-model.trim="config.loki_retention_days" inputmode="numeric" data-testid="loki-retention-days" :disabled="disabled">
+          <template #append>天</template>
+        </el-input>
+      </el-form-item>
     </div>
     <p class="field-hint">支持 Kubernetes Quantity，例如 CPU 使用 250m、2，容量使用 512Mi、10Gi。</p>
   </el-form>
