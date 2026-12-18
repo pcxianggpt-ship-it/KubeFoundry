@@ -5,7 +5,7 @@
 # 功能：配置本地 Kubernetes YUM HTTP 仓库
 # 执行机器：主控制节点
 # 作者：KubeFactory Team
-# 版本：0.3.2
+# 版本：0.3.3
 #===============================================================================
 
 repo_source_name="${1:-}"
@@ -37,13 +37,20 @@ cat > "${repo_config}" <<EOF
 name=KubeFactory Kubernetes local repository
 baseurl=file://${repo_root}/
 enabled=1
+skip_if_unavailable=0
 gpgcheck=0
 EOF
 [ $? -eq 0 ] || exit 1
 
-yum -q clean all || exit 1
-yum -q --disablerepo='*' --enablerepo='k8s-yum' makecache || exit 1
-yum -yq --disablerepo='*' --enablerepo='k8s-yum' install httpd || exit 1
+# 重新发布同名仓库时只刷新本次使用的元数据，保留其他仓库缓存。
+if ! yum -q --disablerepo='*' --enablerepo='k8s-yum' --setopt=k8s-yum.metadata_expire=0 makecache; then
+    log_error "刷新 Kubernetes 本地仓库 k8s-yum 失败"
+    exit 1
+fi
+if ! yum -yq --disablerepo='*' --enablerepo='k8s-yum' install httpd; then
+    log_error "从 k8s-yum 安装 httpd 失败，请检查离线源及其依赖"
+    exit 1
+fi
 
 # httpd RPM 可能重设 /var/www/html 权限，因此必须在安装软件后再开放仓库路径。
 chmod 777 "$(dirname "${web_root}")" "${web_root}" || exit 1

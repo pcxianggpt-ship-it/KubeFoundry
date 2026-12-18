@@ -12,7 +12,9 @@ data/clusters/
 logs/
 /dist/
 /image/
-/scripts/tests/
+/scripts/tests/*
+!/scripts/tests/test_yum_repo_permissions.sh
+!/scripts/tests/test_yum_repo_whitelist.sh
 web/frontend/node_modules/
 web/frontend/dist/
 web/backend-java/target/

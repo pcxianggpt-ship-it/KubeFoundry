@@ -435,7 +435,6 @@ cleanup_managed_configuration() {
     rmdir /etc/containerd/certs.d/registry:5000 2>/dev/null || true
     restore_replacement_manifest
     sysctl --system >/dev/null 2>&1 || true
-    command -v yum >/dev/null 2>&1 && yum clean all >/dev/null 2>&1 || true
 }
 
 cleanup_registry() {
