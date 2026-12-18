@@ -1,3 +1,15 @@
-# KubeFactory v0.3.2 YUM HTTP 仓库安装包
-# 以下软件由安装步骤从离线仓库安装；curl 作为操作系统基础命令使用。
+# KubeFactory v0.3.3 麒麟 V10 SP3 离线仓库
+# 步骤 10 和 13 的安装目标。制作介质时还需按架构解析所有传递依赖。
 httpd
+cri-tools
+kubeadm
+kubectl
+kubelet
+kubernetes-cni
+nfs-utils
+# kubelet 1.30.14 直接依赖的其他工具包
+conntrack-tools
+ethtool
+iproute
+iptables
+util-linux

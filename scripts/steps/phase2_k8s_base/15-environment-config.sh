@@ -104,7 +104,8 @@ systemctl stop firewalld >/dev/null 2>&1 || true
 systemctl disable firewalld >/dev/null 2>&1 || true
 
 # 移除与离线 containerd 产物冲突的 RPM，不删除用户 Docker 配置或数据。
-yum remove podman containerd -y >/dev/null 2>&1 || true
+yum -y --disablerepo='*' remove podman containerd \
+    || log_warn "移除 podman、containerd 失败，请检查本机软件包状态"
 
 cat > /etc/modules-load.d/kubefactory-k8s.conf <<'EOF'
 # Managed by KubeFactory v0.3.2

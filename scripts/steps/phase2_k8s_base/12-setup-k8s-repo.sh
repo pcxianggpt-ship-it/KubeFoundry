@@ -5,7 +5,7 @@
 # 功能：配置并验证 Kubernetes HTTP YUM 仓库客户端
 # 执行机器：除主控制节点外的所有 Kubernetes 节点
 # 作者：KubeFactory Team
-# 版本：0.3.2
+# 版本：0.3.3
 #===============================================================================
 
 primary_hostname="${PRIMARY_CONTROL_HOSTNAME:-k8sc1}"
@@ -31,6 +31,7 @@ if ! cat > "${repo_config}" <<EOF
 name=KubeFactory Kubernetes HTTP repository
 baseurl=http://${primary_hostname}/repo
 enabled=1
+skip_if_unavailable=0
 gpgcheck=0
 EOF
 then
@@ -39,8 +40,7 @@ fi
 
 curl --fail --silent --show-error --max-time 10 --output /dev/null "${metadata_url}" \
     || fail_step "远程访问仓库元数据未返回 HTTP 200: ${metadata_url}"
-yum -q clean all || fail_step "YUM 缓存清理失败"
-yum -q --disablerepo='*' --enablerepo='k8s-repo' makecache \
+yum -q --disablerepo='*' --enablerepo='k8s-repo' --setopt=k8s-repo.metadata_expire=0 makecache \
     || fail_step "Kubernetes HTTP YUM 仓库缓存创建失败"
 
 log_success "Kubernetes HTTP Repo 配置完成"
